@@ -227,7 +227,7 @@ class MainActivity : Activity() {
                         for (sni in candidates) {
                             if (testHttpsProxy(proxy.host, port, sni, user, pass)) {
                                 val sniLabel = sni ?: "بدون SNI"
-                                match = "IP: ${proxy.host}\nPORT: $port\nSNI: $sniLabel\nSTATUS: HTTPS CONNECT OK"
+                                match = "IP: ${proxy.host}\nPORT: $port\nSNI: $sniLabel"
                                 break
                             }
                         }
