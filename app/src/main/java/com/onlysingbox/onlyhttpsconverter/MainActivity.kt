@@ -51,7 +51,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, 8)
         })
         content.addView(TextView(this).apply {
-            text = "بررسی واقعی HTTPS Proxy بدون سرور واسط"
+            text = "بررسی واقعی HTTPS Proxy بدون سرور واسط؛ شناسایی خودکار SNI در صورت امکان"
             textSize = 14f
             setPadding(0, 0, 0, 12)
         })
@@ -233,25 +233,31 @@ class MainActivity : Activity() {
                         }
                         if (match != null) break
                     }
-                    if (match != null) found.add(match)
+                    if (match != null) {
+                        synchronized(found) {
+                            if (!found.contains(match)) found.add(match)
+                        }
+                    }
                 } catch (_: Exception) {
                     // A failed probe is intentionally not shown as a confirmed HTTPS proxy.
                 }
 
-                val done = completed.incrementAndGet()
+                completed.incrementAndGet()
                 runOnUiThread {
+                    val currentDone = completed.get()
+                    val snapshot = synchronized(found) { found.toList() }
                     resultsView.text = buildString {
-                        append("بررسی‌شده: $done از $total\n")
-                        append("HTTPS Proxy تأییدشده: ${found.size}\n\n")
-                        if (found.isNotEmpty()) append(found.joinToString("\n\n"))
-                        if (done == total && found.isEmpty()) {
+                        append("بررسی‌شده: $currentDone از $total\\n")
+                        append("HTTPS Proxy تأییدشده: ${snapshot.size}\\n\\n")
+                        if (snapshot.isNotEmpty()) append(snapshot.joinToString("\\n\\n"))
+                        if (currentDone == total && snapshot.isEmpty()) {
                             append("هیچ HTTPS Proxy معتبری تأیید نشد.")
                         }
-                        if (done == total && invalid.isNotEmpty()) {
-                            append("\n\nورودی نامعتبر و نادیده‌گرفته‌شده: ${invalid.size}")
+                        if (currentDone == total && invalid.isNotEmpty()) {
+                            append("\\n\\nورودی نامعتبر و نادیده‌گرفته‌شده: ${invalid.size}")
                         }
                     }
-                    if (done == total) scanButton.isEnabled = true
+                    if (currentDone == total) scanButton.isEnabled = true
                 }
             }
         }
