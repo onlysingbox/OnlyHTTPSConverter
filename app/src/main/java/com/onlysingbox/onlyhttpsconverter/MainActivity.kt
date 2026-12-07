@@ -247,14 +247,14 @@ class MainActivity : Activity() {
                     val currentDone = completed.get()
                     val snapshot = synchronized(found) { found.toList() }
                     resultsView.text = buildString {
-                        append("بررسی‌شده: $currentDone از $total\\n")
-                        append("HTTPS Proxy تأییدشده: ${snapshot.size}\\n\\n")
-                        if (snapshot.isNotEmpty()) append(snapshot.joinToString("\\n\\n"))
+                        append("بررسی‌شده: $currentDone از $total\n")
+                        append("HTTPS Proxy تأییدشده: ${snapshot.size}\n\n")
+                        if (snapshot.isNotEmpty()) append(snapshot.joinToString("\n\n"))
                         if (currentDone == total && snapshot.isEmpty()) {
                             append("هیچ HTTPS Proxy معتبری تأیید نشد.")
                         }
                         if (currentDone == total && invalid.isNotEmpty()) {
-                            append("\\n\\nورودی نامعتبر و نادیده‌گرفته‌شده: ${invalid.size}")
+                            append("\n\nورودی نامعتبر و نادیده‌گرفته‌شده: ${invalid.size}")
                         }
                     }
                     if (currentDone == total) scanButton.isEnabled = true
