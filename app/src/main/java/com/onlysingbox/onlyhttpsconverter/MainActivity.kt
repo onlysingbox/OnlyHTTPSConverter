@@ -2,6 +2,7 @@ package com.onlysingbox.onlyhttpsconverter
 
 import android.app.Activity
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
@@ -10,11 +11,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
+import java.net.InetAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.Base64
-import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
@@ -47,24 +50,28 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, 8)
         })
         content.addView(TextView(this).apply {
-            text = "HTTP Proxy Checker • TLS / HTTPS CONNECT"
-            textSize = 13f
+            text = "بررسی واقعی HTTPS Proxy بدون سرور واسط"
+            textSize = 14f
+            setPadding(0, 0, 0, 12)
         })
 
         proxiesInput = field("IP:PORT (هر خط یک سرور)").apply {
             minLines = 5
             gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
         content.addView(proxiesInput, matchWidth())
 
-        sniInput = field("SNI اختیاری؛ هر نام در یک خط")
+        sniInput = field("SNI اختیاری؛ هر نام در یک خط").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
         content.addView(sniInput, matchWidth())
 
         usernameInput = field("Username (اختیاری)")
         content.addView(usernameInput, matchWidth())
 
         passwordInput = field("Password (اختیاری)").apply {
-            inputType = 129
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         content.addView(passwordInput, matchWidth())
 
@@ -75,7 +82,7 @@ class MainActivity : Activity() {
         content.addView(scanButton, matchWidth())
 
         resultsView = TextView(this).apply {
-            text = "نتایج بررسی اینجا نمایش داده می‌شود."
+            text = "فقط سرورهایی نمایش داده می‌شوند که TLS و دستور CONNECT آن‌ها با موفقیت تأیید شود."
             textSize = 14f
             setTextIsSelectable(true)
             setPadding(0, 18, 0, 18)
@@ -90,7 +97,7 @@ class MainActivity : Activity() {
     private fun field(hintText: String) = EditText(this).apply {
         hint = hintText
         textSize = 14f
-        singleLine = false
+        setSingleLine(false)
         setPadding(12, 10, 12, 10)
     }
 
@@ -101,83 +108,117 @@ class MainActivity : Activity() {
     private data class ProxyAddress(val host: String, val port: Int)
 
     private fun parseProxy(line: String): ProxyAddress? {
-        val parts = line.trim().split(":")
-        if (parts.size != 2) return null
-        val host = parts[0].trim()
-        val port = parts[1].toIntOrNull() ?: return null
-        if (host.isBlank() || port !in 1..65535) return null
+        val value = line.trim().removePrefix("http://").removePrefix("https://").substringBefore('/')
+        val separator = value.lastIndexOf(':')
+        if (separator <= 0 || separator == value.lastIndex) return null
+        val host = value.substring(0, separator).trim()
+        val port = value.substring(separator + 1).toIntOrNull() ?: return null
+        if (!isIpv4(host) || port !in 1..65535) return null
         return ProxyAddress(host, port)
+    }
+
+    private fun isIpv4(value: String): Boolean {
+        val parts = value.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            val number = part.toIntOrNull()
+            number != null && number in 0..255 && part.isNotEmpty()
+        }
+    }
+
+    private fun isDnsName(value: String): Boolean {
+        if (value.length !in 1..253 || value.contains(':') || isIpv4(value)) return false
+        return value.split('.').all { label ->
+            label.isNotEmpty() && label.length <= 63 &&
+                label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
+        }
+    }
+
+    private fun discoverPtrName(ip: String): String? {
+        return try {
+            val name = InetAddress.getByName(ip).canonicalHostName.trim().trimEnd('.')
+            if (name.equals(ip, ignoreCase = true) || !isDnsName(name)) null else name
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun startScan() {
         val lines = proxiesInput.text.toString().lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+            .distinct()
+
         if (lines.isEmpty()) {
             resultsView.text = "ابتدا حداقل یک IP:PORT وارد کن."
             return
         }
 
-        val proxies = lines.mapNotNull { parseProxy(it) }
+        val invalid = lines.filter { parseProxy(it) == null }
+        val proxies = lines.mapNotNull { parseProxy(it) }.distinctBy { "${it.host}:${it.port}" }
         if (proxies.isEmpty()) {
             resultsView.text = "فرمت ورودی نامعتبر است. نمونه: 1.2.3.4:8080"
             return
         }
 
-        val snis = sniInput.text.toString().lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
+        val manualSnis = sniInput.text.toString().lines()
+            .map { it.trim().trimEnd('.').lowercase(Locale.US) }
+            .filter { isDnsName(it) }
+            .distinct()
+
         val user = usernameInput.text.toString()
         val pass = passwordInput.text.toString()
-
-        scanButton.isEnabled = false
-        resultsView.text = "در حال بررسی ${proxies.size} سرور..."
-        val found = Collections.synchronizedList(mutableListOf<String>())
-        val failures = Collections.synchronizedList(mutableListOf<String>())
-
-        val jobs = proxies.map { proxy ->
-            executor.submit {
-                val candidatePorts = (listOf(proxy.port) + listOf(443, 8443, 9443, 8080, 3128, 8000, 8888)).distinct()
-                var matched = false
-
-                for (port in candidatePorts) {
-                    val sniCandidates: List<String?> = if (snis.isEmpty()) listOf(null) else snis
-                    for (sni in sniCandidates) {
-                        if (testHttpsProxy(proxy.host, port, sni, user, pass)) {
-                            found.add(
-                                "IP: ${proxy.host}\nPORT: $port\nSNI: ${sni ?: "(بدون SNI)"}\nSTATUS: HTTPS CONNECT OK"
-                            )
-                            matched = true
-                            break
-                        }
-                    }
-                    if (matched) break
-                }
-
-                if (!matched) failures.add("${proxy.host}:${proxy.port} • HTTPS Proxy تأیید نشد")
-
-                runOnUiThread {
-                    val completed = found.size + failures.size
-                    resultsView.text = buildString {
-                        append("بررسی‌شده: $completed از ${proxies.size}\n")
-                        append("تأییدشده: ${found.size}\n\n")
-                        if (found.isNotEmpty()) append(found.joinToString("\n\n") + "\n\n")
-                        if (failures.isNotEmpty()) append("موارد تأییدنشده:\n" + failures.joinToString("\n"))
-                    }
-                }
-            }
+        if (user.isEmpty() && pass.isNotEmpty()) {
+            resultsView.text = "برای استفاده از رمز عبور، نام کاربری را هم وارد کن."
+            return
         }
 
-        executor.submit {
-            jobs.forEach { it.get() }
-            runOnUiThread {
-                scanButton.isEnabled = true
-                resultsView.text = buildString {
-                    append("پایان بررسی: ${proxies.size} سرور\n")
-                    append("HTTPS Proxy تأییدشده: ${found.size}\n\n")
-                    if (found.isNotEmpty()) append(found.joinToString("\n\n") + "\n\n")
-                    if (failures.isNotEmpty()) append("تأییدنشده‌ها:\n" + failures.joinToString("\n"))
-                    append("\nنکته: نتیجه منفی قطعی نیست؛ ممکن است SNI مناسب در فهرست واردشده نباشد.")
+        scanButton.isEnabled = false
+        resultsView.text = "در حال بررسی ${proxies.size} سرور...\nنتایج فقط پس از تأیید TLS و HTTPS CONNECT نمایش داده می‌شوند."
+
+        val found = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val completed = AtomicInteger(0)
+        val total = proxies.size
+
+        proxies.forEach { proxy ->
+            executor.submit {
+                try {
+                    val ptrName = discoverPtrName(proxy.host)
+                    val sniCandidates = (manualSnis + listOfNotNull(ptrName)).distinct()
+                    val candidates: List<String?> = sniCandidates + listOf(null)
+                    val ports = (listOf(proxy.port) + listOf(443, 8443, 9443, 8080, 3128, 8000, 8888)).distinct()
+
+                    var match: String? = null
+                    for (port in ports) {
+                        for (sni in candidates) {
+                            if (testHttpsProxy(proxy.host, port, sni, user, pass)) {
+                                val sniLabel = sni ?: "بدون SNI"
+                                match = "IP: ${proxy.host}\nPORT: $port\nSNI: $sniLabel\nSTATUS: HTTPS CONNECT OK"
+                                break
+                            }
+                        }
+                        if (match != null) break
+                    }
+                    if (match != null) found.add(match)
+                } catch (_: Exception) {
+                    // A failed probe is intentionally not shown as a confirmed HTTPS proxy.
+                }
+
+                val done = completed.incrementAndGet()
+                runOnUiThread {
+                    resultsView.text = buildString {
+                        append("بررسی‌شده: $done از $total\n")
+                        append("HTTPS Proxy تأییدشده: ${found.size}\n\n")
+                        if (found.isNotEmpty()) append(found.joinToString("\n\n"))
+                        if (done == total && found.isEmpty()) {
+                            append("هیچ HTTPS Proxy معتبری تأیید نشد.")
+                        }
+                        if (done == total && invalid.isNotEmpty()) {
+                            append("\n\nورودی نامعتبر و نادیده‌گرفته‌شده: ${invalid.size}")
+                        }
+                    }
+                    if (done == total) scanButton.isEnabled = true
                 }
             }
         }
@@ -194,20 +235,18 @@ class MainActivity : Activity() {
         var tls: SSLSocket? = null
         return try {
             raw = Socket()
-            raw.connect(InetSocketAddress(host, port), 3500)
-            raw.soTimeout = 4500
+            raw.connect(InetSocketAddress(host, port), 2500)
+            raw.soTimeout = 3500
 
-            val peerName = sni?.takeIf { it.isNotBlank() } ?: host
+            val peerName = sni ?: host
             tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(raw, peerName, port, true) as SSLSocket
 
             val params: SSLParameters = tls.sslParameters
-            if (!sni.isNullOrBlank()) {
-                params.serverNames = listOf(SNIHostName(sni))
-                params.endpointIdentificationAlgorithm = "HTTPS"
-            }
+            params.endpointIdentificationAlgorithm = "HTTPS"
+            if (sni != null) params.serverNames = listOf(SNIHostName(sni))
             tls.sslParameters = params
-            tls.soTimeout = 4500
+            tls.soTimeout = 3500
             tls.startHandshake()
 
             val auth = if (username.isNotEmpty()) {
@@ -224,9 +263,10 @@ class MainActivity : Activity() {
             tls.outputStream.write(request.toByteArray(StandardCharsets.US_ASCII))
             tls.outputStream.flush()
 
-            val responseHeaders = readHeader(tls)
-            val statusLine = responseHeaders.lineSequence().firstOrNull().orEmpty()
-            statusLine.contains(" 200 ")
+            val response = readHeader(tls)
+            val statusLine = response.lineSequence().firstOrNull().orEmpty()
+            Regex("^HTTP/\\d(?:\\.\\d)?\\s+200(?:\\s|$)")
+                .containsMatchIn(statusLine)
         } catch (_: Exception) {
             false
         } finally {
