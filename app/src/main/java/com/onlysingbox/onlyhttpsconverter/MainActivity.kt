@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.InetAddress
 import java.net.Socket
+import java.security.cert.X509Certificate
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
@@ -144,6 +145,37 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun discoverCertificateNames(host: String, port: Int): List<String> {
+        var raw: Socket? = null
+        var tls: SSLSocket? = null
+        return try {
+            raw = Socket()
+            raw.connect(InetSocketAddress(host, port), 2200)
+            raw.soTimeout = 3000
+            tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(raw, host, port, true) as SSLSocket
+            val params = tls.sslParameters
+            params.endpointIdentificationAlgorithm = null
+            params.serverNames = emptyList()
+            tls.sslParameters = params
+            tls.soTimeout = 3000
+            tls.startHandshake()
+
+            val certificate = tls.session.peerCertificates.firstOrNull() as? X509Certificate
+            val names = certificate?.subjectAlternativeNames ?: emptyList()
+            names.mapNotNull { entry ->
+                if (entry.size >= 2 && entry[0] == 2) entry[1] as? String else null
+            }.map { it.trim().trimEnd('.').lowercase(Locale.US) }
+                .filter { !it.startsWith("*.") && isDnsName(it) }
+                .distinct()
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            try { tls?.close() } catch (_: Exception) {}
+            try { raw?.close() } catch (_: Exception) {}
+        }
+    }
+
     private fun startScan() {
         val lines = proxiesInput.text.toString().lines()
             .map { it.trim() }
@@ -185,12 +217,13 @@ class MainActivity : Activity() {
             executor.submit {
                 try {
                     val ptrName = discoverPtrName(proxy.host)
-                    val sniCandidates = (manualSnis + listOfNotNull(ptrName)).distinct()
-                    val candidates: List<String?> = sniCandidates + listOf(null)
                     val ports = (listOf(proxy.port) + listOf(443, 8443, 9443, 8080, 3128, 8000, 8888)).distinct()
 
                     var match: String? = null
                     for (port in ports) {
+                        val certificateNames = discoverCertificateNames(proxy.host, port)
+                        val candidates: List<String?> =
+                            (manualSnis + listOfNotNull(ptrName) + certificateNames).distinct() + listOf(null)
                         for (sni in candidates) {
                             if (testHttpsProxy(proxy.host, port, sni, user, pass)) {
                                 val sniLabel = sni ?: "بدون SNI"
