@@ -109,7 +109,10 @@ class MainActivity : Activity() {
     private data class ProxyAddress(val host: String, val port: Int)
 
     private fun parseProxy(line: String): ProxyAddress? {
-        val value = line.trim().removePrefix("http://").removePrefix("https://").substringBefore('/')
+        val value = line.trim()
+            .replaceFirst(Regex("(?i)^https?://"), "")
+            .substringBefore('/')
+            .substringBefore('?')
         val separator = value.lastIndexOf(':')
         if (separator <= 0 || separator == value.lastIndex) return null
         val host = value.substring(0, separator).trim()
@@ -168,6 +171,7 @@ class MainActivity : Activity() {
             }.map { it.trim().trimEnd('.').lowercase(Locale.US) }
                 .filter { !it.startsWith("*.") && isDnsName(it) }
                 .distinct()
+                .take(12)
         } catch (_: Exception) {
             emptyList()
         } finally {
