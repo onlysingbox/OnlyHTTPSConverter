@@ -31,3 +31,5 @@ jobs:
           gradle-version: "8.9"
       - name: Compile app for validation
         run: gradle --no-daemon assembleDebug
+      - name: Run Android lint
+        run: gradle --no-daemon lintDebug
