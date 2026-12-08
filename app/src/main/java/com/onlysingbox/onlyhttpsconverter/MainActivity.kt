@@ -514,26 +514,26 @@ class MainActivity : Activity() {
                 val token = Base64.getEncoder().encodeToString(
                     "$username:$password".toByteArray(StandardCharsets.UTF_8)
                 )
-                "Proxy-Authorization: Basic $token\\r\\n"
+                "Proxy-Authorization: Basic $token\r\n"
             } else ""
-            outer.outputStream.write(("CONNECT www.gstatic.com:443 HTTP/1.1\\r\\n" +
-                "Host: www.gstatic.com:443\\r\\n" + auth +
-                "Proxy-Connection: Keep-Alive\\r\\n\\r\\n").toByteArray(StandardCharsets.US_ASCII))
+            outer.outputStream.write(("CONNECT www.gstatic.com:443 HTTP/1.1\r\n" +
+                "Host: www.gstatic.com:443\r\n" + auth +
+                "Proxy-Connection: Keep-Alive\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             outer.outputStream.flush()
             val connectLine = readHeader(outer).lineSequence().firstOrNull().orEmpty()
-            if (!Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+200(?:\\\\s|$)").containsMatchIn(connectLine)) {
+            if (!Regex("^HTTP/\\d(?:\\.\\d)?\\s+200(?:\\s|$)").containsMatchIn(connectLine)) {
                 return "CONNECT ناموفق"
             }
             inner = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(outer, "www.gstatic.com", 443, true) as SSLSocket
             inner.soTimeout = 4500
             inner.startHandshake()
-            inner.outputStream.write(("GET /generate_204 HTTP/1.1\\r\\n" +
-                "Host: www.gstatic.com\\r\\nConnection: close\\r\\n\\r\\n")
+            inner.outputStream.write(("GET /generate_204 HTTP/1.1\r\n" +
+                "Host: www.gstatic.com\r\nConnection: close\r\n\r\n")
                 .toByteArray(StandardCharsets.US_ASCII))
             inner.outputStream.flush()
             val status = readHeader(inner).lineSequence().firstOrNull().orEmpty()
-            if (Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+204(?:\\\\s|$)").containsMatchIn(status)) "204"
+            if (Regex("^HTTP/\\d(?:\\.\\d)?\\s+204(?:\\s|$)").containsMatchIn(status)) "204"
             else status.substringAfter(' ', "نامشخص").take(30)
         } catch (_: Exception) {
             null
