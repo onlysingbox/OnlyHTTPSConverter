@@ -105,7 +105,7 @@ class MainActivity : Activity() {
             }
         }
         styleField(proxiesInput)
-        content.addView(proxiesInput, LinearLayout.LayoutParams(-1, dp(108)).apply { bottomMargin = dp(7) })
+        content.addView(proxiesInput, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(7) })
 
         sniInput = field("SNI دستی اختیاری؛ هر نام در یک خط").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -183,8 +183,8 @@ class MainActivity : Activity() {
         httpsResultsView = addResultCard(topRow, "HTTPS", Color.rgb(225, 248, 236), Color.rgb(22, 125, 75))
         httpSslResultsView = addResultCard(bottomRow, "HTTP + SSL", Color.rgb(255, 241, 218), Color.rgb(180, 103, 13))
         sniResultsView = addResultCard(bottomRow, "SNI", Color.rgb(242, 231, 255), Color.rgb(112, 55, 170))
-        resultGrid.addView(topRow, LinearLayout.LayoutParams(-1, dp(220)).apply { bottomMargin = dp(8) })
-        resultGrid.addView(bottomRow, LinearLayout.LayoutParams(-1, dp(220)))
+        resultGrid.addView(topRow, LinearLayout.LayoutParams(-1, dp(250)).apply { bottomMargin = dp(8) })
+        resultGrid.addView(bottomRow, LinearLayout.LayoutParams(-1, dp(250)))
         content.addView(resultGrid, matchWidth())
 
         pageScroll.addView(content)
@@ -273,13 +273,6 @@ class MainActivity : Activity() {
                 setHorizontallyScrolling(true)
                 gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT
             }
-            val copyCount = TextView(this).apply {
-                text = "copying:0"
-                textSize = 8.5f
-                setTextColor(Color.rgb(90, 103, 122))
-                gravity = Gravity.CENTER
-                setPadding(dp(3), 0, dp(3), 0)
-            }
             val copyButton = Button(this).apply {
                 text = "کپی"
                 textSize = 9f
@@ -291,16 +284,12 @@ class MainActivity : Activity() {
                 backgroundTintList = ColorStateList.valueOf(Color.rgb(51, 65, 85))
                 setTextColor(Color.WHITE)
             }
-            var copied = 0
             copyButton.setOnClickListener {
                 val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("proxy", "$protocol :$address"))
-                copied++
-                copyCount.text = "copying:$copied"
                 Toast.makeText(this, "کپی شد", Toast.LENGTH_SHORT).show()
             }
             line.addView(label, LinearLayout.LayoutParams(0, dp(34), 1f))
-            line.addView(copyCount, LinearLayout.LayoutParams(-2, dp(34)))
             line.addView(copyButton, LinearLayout.LayoutParams(dp(42), dp(30)).apply { marginStart = dp(3) })
             container.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
