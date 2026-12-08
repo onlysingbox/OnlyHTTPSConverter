@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private val confirmed = Collections.synchronizedList(mutableListOf<ProxyAddress>())
     private val httpFindings = Collections.synchronizedList(mutableListOf<String>())
     private val httpsFindings = Collections.synchronizedList(mutableListOf<String>())
+    private val httpSslFindings = Collections.synchronizedList(mutableListOf<String>())
     private val finalResults = Collections.synchronizedList(mutableListOf<String>())
     private val selectedSnis = Collections.synchronizedMap(mutableMapOf<String, String>())
 
@@ -48,6 +49,10 @@ class MainActivity : Activity() {
     private lateinit var passwordInput: EditText
     private lateinit var portsInput: EditText
     private lateinit var resultsView: TextView
+    private lateinit var httpResultsView: TextView
+    private lateinit var httpsResultsView: TextView
+    private lateinit var httpSslResultsView: TextView
+    private lateinit var sniResultsView: TextView
     private lateinit var scanButton: Button
     private lateinit var stopButton: Button
     private lateinit var sniButton: Button
@@ -153,11 +158,85 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(12), dp(12), dp(16))
             background = rounded(Color.WHITE, dp(14), Color.rgb(220, 228, 240))
         }
-        content.addView(resultsView, matchWidth())
+        content.addView(resultsView, LinearLayout.LayoutParams(-1, dp(68)).apply { bottomMargin = dp(8) })
+
+        val resultGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        httpResultsView = addResultCard(topRow, "HTTP", Color.rgb(219, 239, 255), Color.rgb(21, 101, 192))
+        httpsResultsView = addResultCard(topRow, "HTTPS", Color.rgb(225, 248, 236), Color.rgb(22, 125, 75))
+        httpSslResultsView = addResultCard(bottomRow, "HTTP + SSL", Color.rgb(255, 241, 218), Color.rgb(180, 103, 13))
+        sniResultsView = addResultCard(bottomRow, "SNI", Color.rgb(242, 231, 255), Color.rgb(112, 55, 170))
+        resultGrid.addView(topRow, LinearLayout.LayoutParams(-1, dp(190)).apply { bottomMargin = dp(8) })
+        resultGrid.addView(bottomRow, LinearLayout.LayoutParams(-1, dp(190)))
+        content.addView(resultGrid, matchWidth())
 
         pageScroll.addView(content)
         root.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+    }
+
+
+    private fun addResultCard(row: LinearLayout, title: String, fill: Int, accent: Int): TextView {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(fill, dp(13), accent)
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+        }
+        val heading = TextView(this).apply {
+            text = title
+            textSize = 13f
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(2), dp(2), dp(2), dp(6))
+        }
+        val body = TextView(this).apply {
+            text = "هنوز نتیجه‌ای نیست"
+            textSize = 11f
+            setTextColor(Color.rgb(35, 49, 72))
+            gravity = Gravity.TOP or Gravity.RIGHT
+            setTextIsSelectable(true)
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            background = rounded(Color.argb(150, 255, 255, 255), dp(9))
+            addView(body, ScrollView.LayoutParams(-1, -2))
+        }
+        card.addView(heading, LinearLayout.LayoutParams(-1, -2))
+        card.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        row.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply {
+            if (row.childCount == 0) marginEnd = dp(5) else marginStart = dp(5)
+        })
+        return body
+    }
+
+    private fun refreshResultCards() {
+        if (!::httpResultsView.isInitialized) return
+        fun display(view: TextView, items: List<String>, empty: String) {
+            view.text = if (items.isEmpty()) empty else items.joinToString("\\n\\n")
+        }
+        display(httpResultsView, synchronized(httpFindings) { httpFindings.toList() }, "HTTP سالم هنوز پیدا نشده")
+        display(httpsResultsView, synchronized(httpsFindings) {
+            httpsFindings.map { line ->
+                val ip = Regex("HTTPS: ([^ ]+)").find(line)?.groupValues?.getOrNull(1)
+                val port = ip?.substringAfterLast(':')
+                val host = ip?.substringBeforeLast(':')
+                if (host != null && port != null) "IP: $host\\nPORT: $port" else line
+            }
+        }, "HTTPS تأییدشده هنوز پیدا نشده")
+        display(httpSslResultsView, synchronized(httpSslFindings) { httpSslFindings.toList() }, "HTTP دارای SSL پیدا نشده")
+        display(sniResultsView, synchronized(finalResults) {
+            finalResults.mapNotNull { item ->
+                val ip = Regex("IP: ([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
+                val port = Regex("PORT: ([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
+                val sni = Regex("SNI: ([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
+                if (ip != null && port != null && sni != null) "IP: $ip\\nPORT: $port\\nSNI: $sni" else item
+            }
+        }, "SNI معتبر هنوز پیدا نشده")
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -321,6 +400,7 @@ class MainActivity : Activity() {
         confirmed.clear()
         httpFindings.clear()
         httpsFindings.clear()
+        httpSslFindings.clear()
         finalResults.clear()
         stage = Stage.SCANNING
         scanButton.isEnabled = false
@@ -343,6 +423,11 @@ class MainActivity : Activity() {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) break
                         if (!testTcp(proxy.host, port)) continue
                         val certificateNames = discoverCertificateNames(proxy.host, port, ptrName)
+                        if (port == proxy.port && (certificateNames.isNotEmpty() || ptrName != null)) {
+                            synchronized(httpSslFindings) {
+                                httpSslFindings.add("IP: ${proxy.host}\\nPORT: ${port}\\nSSL certificate: ${certificateNames.firstOrNull() ?: ptrName}")
+                            }
+                        }
                         val candidates = (manualSnis + listOfNotNull(ptrName) + certificateNames + listOf("")).distinct()
                         var selectedSni: String? = null
                         var httpsMs: Long? = null
@@ -376,6 +461,7 @@ class MainActivity : Activity() {
                         if (stage == Stage.SCANNING) {
                             resultsView.text = "مرحله اول: ${count} از $total ورودی بررسی شد\nHTTP سالم: ${httpFindings.size} عدد\nHTTPS پیدا شده: ${found.get()} عدد" +
                                 if (cancelled.get()) "\nاسکن متوقف شد." else ""
+                            refreshResultCards()
                             if (count == total || cancelled.get()) finishStageOne(invalidCount)
                         }
                     }
@@ -393,6 +479,7 @@ class MainActivity : Activity() {
         val snapshot = synchronized(confirmed) { confirmed.toList() }
         val httpSnapshot = synchronized(httpFindings) { httpFindings.toList() }
         val httpsSnapshot = synchronized(httpsFindings) { httpsFindings.toList() }
+        refreshResultCards()
         resultsView.text = buildString {
             append("مرحله اول تمام شد.\nHTTP سالم: ${httpSnapshot.size} عدد\nHTTPS پیدا شده: ${snapshot.size} عدد\n")
             if (httpSnapshot.isNotEmpty()) {
