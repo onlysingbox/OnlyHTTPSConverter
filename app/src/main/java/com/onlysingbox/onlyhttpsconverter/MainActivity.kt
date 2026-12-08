@@ -1,6 +1,8 @@
 package com.onlysingbox.onlyhttpsconverter
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -50,10 +53,10 @@ class MainActivity : Activity() {
     private lateinit var passwordInput: EditText
     private lateinit var portsInput: EditText
     private lateinit var resultsView: TextView
-    private lateinit var httpResultsView: TextView
-    private lateinit var httpsResultsView: TextView
-    private lateinit var httpSslResultsView: TextView
-    private lateinit var sniResultsView: TextView
+    private lateinit var httpResultsView: LinearLayout
+    private lateinit var httpsResultsView: LinearLayout
+    private lateinit var httpSslResultsView: LinearLayout
+    private lateinit var sniResultsView: LinearLayout
     private lateinit var scanButton: Button
     private lateinit var stopButton: Button
     private lateinit var sniButton: Button
@@ -102,7 +105,7 @@ class MainActivity : Activity() {
             }
         }
         styleField(proxiesInput)
-        content.addView(proxiesInput, LinearLayout.LayoutParams(-1, dp(132)).apply { bottomMargin = dp(8) })
+        content.addView(proxiesInput, LinearLayout.LayoutParams(-1, dp(108)).apply { bottomMargin = dp(7) })
 
         sniInput = field("SNI دستی اختیاری؛ هر نام در یک خط").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -112,15 +115,20 @@ class MainActivity : Activity() {
         styleField(sniInput)
         content.addView(sniInput, LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(6) })
 
-        usernameInput = field("Username (اختیاری)")
+        val credentialsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        usernameInput = field("Username (اختیاری)").apply { textSize = 12f }
         styleField(usernameInput)
-        content.addView(usernameInput, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(6) })
-
         passwordInput = field("Password (اختیاری)").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            textSize = 12f
         }
         styleField(passwordInput)
-        content.addView(passwordInput, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
+        credentialsRow.addView(usernameInput, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) })
+        credentialsRow.addView(passwordInput, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(5) })
+        content.addView(credentialsRow, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
 
         portsInput = field("پورت‌های اضافی برای جست‌وجوی HTTPS")
         portsInput.setText("443,8443,9443,8080,3128,8000,8888")
@@ -159,7 +167,14 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(12), dp(12), dp(16))
             background = rounded(Color.WHITE, dp(14), Color.rgb(220, 228, 240))
         }
-        content.addView(resultsView, LinearLayout.LayoutParams(-1, dp(68)).apply { bottomMargin = dp(8) })
+        val statusScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            background = rounded(Color.WHITE, dp(12), Color.rgb(205, 216, 232))
+            addView(resultsView, FrameLayout.LayoutParams(-1, -2))
+        }
+        content.addView(statusScroll, LinearLayout.LayoutParams(-1, dp(66)).apply { bottomMargin = dp(8) })
 
         val resultGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -168,8 +183,8 @@ class MainActivity : Activity() {
         httpsResultsView = addResultCard(topRow, "HTTPS", Color.rgb(225, 248, 236), Color.rgb(22, 125, 75))
         httpSslResultsView = addResultCard(bottomRow, "HTTP + SSL", Color.rgb(255, 241, 218), Color.rgb(180, 103, 13))
         sniResultsView = addResultCard(bottomRow, "SNI", Color.rgb(242, 231, 255), Color.rgb(112, 55, 170))
-        resultGrid.addView(topRow, LinearLayout.LayoutParams(-1, dp(190)).apply { bottomMargin = dp(8) })
-        resultGrid.addView(bottomRow, LinearLayout.LayoutParams(-1, dp(190)))
+        resultGrid.addView(topRow, LinearLayout.LayoutParams(-1, dp(220)).apply { bottomMargin = dp(8) })
+        resultGrid.addView(bottomRow, LinearLayout.LayoutParams(-1, dp(220)))
         content.addView(resultGrid, matchWidth())
 
         pageScroll.addView(content)
@@ -178,7 +193,7 @@ class MainActivity : Activity() {
     }
 
 
-    private fun addResultCard(row: LinearLayout, title: String, fill: Int, accent: Int): TextView {
+    private fun addResultCard(row: LinearLayout, title: String, fill: Int, accent: Int): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(fill, dp(13), accent)
@@ -192,13 +207,9 @@ class MainActivity : Activity() {
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(dp(2), dp(2), dp(2), dp(6))
         }
-        val body = TextView(this).apply {
-            text = "هنوز نتیجه‌ای نیست"
-            textSize = 11f
-            setTextColor(Color.rgb(35, 49, 72))
-            gravity = Gravity.TOP or Gravity.RIGHT
-            setTextIsSelectable(true)
-            setPadding(dp(7), dp(7), dp(7), dp(7))
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(5), dp(5), dp(5), dp(5))
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -217,27 +228,94 @@ class MainActivity : Activity() {
 
     private fun refreshResultCards() {
         if (!::httpResultsView.isInitialized) return
-        fun display(view: TextView, items: List<String>, empty: String) {
-            view.text = if (items.isEmpty()) empty else items.joinToString("\\n\\n")
+        renderResultItems(httpResultsView, synchronized(httpFindings) { httpFindings.toList() },
+            "HTTP سالم هنوز پیدا نشده", "http")
+        renderResultItems(httpsResultsView, synchronized(httpsFindings) { httpsFindings.toList() },
+            "HTTPS تأییدشده هنوز پیدا نشده", "https")
+        renderResultItems(httpSslResultsView, synchronized(httpSslFindings) { httpSslFindings.toList() },
+            "HTTP دارای SSL پیدا نشده", "http")
+        renderResultItems(sniResultsView, synchronized(finalResults) { finalResults.toList() },
+            "SNI معتبر هنوز پیدا نشده", "https")
+    }
+
+    private fun renderResultItems(container: LinearLayout, items: List<String>, empty: String, protocol: String) {
+        container.removeAllViews()
+        if (items.isEmpty()) {
+            container.addView(TextView(this).apply {
+                text = empty
+                textSize = 11f
+                setTextColor(Color.rgb(85, 99, 119))
+                gravity = Gravity.CENTER
+                setPadding(dp(5), dp(12), dp(5), dp(12))
+            }, LinearLayout.LayoutParams(-1, -2))
+            return
         }
-        display(httpResultsView, synchronized(httpFindings) { httpFindings.toList() }, "HTTP سالم هنوز پیدا نشده")
-        display(httpsResultsView, synchronized(httpsFindings) {
-            httpsFindings.map { line ->
-                val ip = Regex("HTTPS: ([^ ]+)").find(line)?.groupValues?.getOrNull(1)
-                val port = ip?.substringAfterLast(':')
-                val host = ip?.substringBeforeLast(':')
-                if (host != null && port != null) "IP: $host\\nPORT: $port" else line
+        items.forEach { item ->
+            val ip = Regex("(?:HTTP|HTTPS):\\s*([^ |\\n]+)").find(item)?.groupValues?.getOrNull(1)
+                ?: Regex("IP:\\s*([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
+            val port = Regex("PORT:\\s*([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
+                ?: ip?.substringAfterLast(':')
+            val host = ip?.substringBeforeLast(':')?.takeIf { it != ip }
+                ?: ip
+            if (host.isNullOrBlank() || port.isNullOrBlank()) return@forEach
+            val address = "$host:$port"
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(5), dp(3), dp(3), dp(3))
+                background = rounded(Color.argb(110, 255, 255, 255), dp(8), Color.argb(55, 100, 116, 139))
             }
-        }, "HTTPS تأییدشده هنوز پیدا نشده")
-        display(httpSslResultsView, synchronized(httpSslFindings) { httpSslFindings.toList() }, "HTTP دارای SSL پیدا نشده")
-        display(sniResultsView, synchronized(finalResults) {
-            finalResults.mapNotNull { item ->
-                val ip = Regex("IP: ([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
-                val port = Regex("PORT: ([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
-                val sni = Regex("SNI: ([^\\n]+)").find(item)?.groupValues?.getOrNull(1)
-                if (ip != null && port != null && sni != null) "IP: $ip\\nPORT: $port\\nSNI: $sni" else item
+            val label = TextView(this).apply {
+                text = "$protocol :$address"
+                textSize = 10.5f
+                setTextColor(Color.rgb(30, 41, 59))
+                setSingleLine(true)
+                setHorizontallyScrolling(true)
+                gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT
             }
-        }, "SNI معتبر هنوز پیدا نشده")
+            val copyCount = TextView(this).apply {
+                text = "copying:0"
+                textSize = 8.5f
+                setTextColor(Color.rgb(90, 103, 122))
+                gravity = Gravity.CENTER
+                setPadding(dp(3), 0, dp(3), 0)
+            }
+            val copyButton = Button(this).apply {
+                text = "کپی"
+                textSize = 9f
+                isAllCaps = false
+                minWidth = 0
+                minimumWidth = 0
+                minimumHeight = dp(29)
+                setPadding(dp(5), 0, dp(5), 0)
+                backgroundTintList = ColorStateList.valueOf(Color.rgb(51, 65, 85))
+                setTextColor(Color.WHITE)
+            }
+            var copied = 0
+            copyButton.setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("proxy", "$protocol :$address"))
+                copied++
+                copyCount.text = "copying:$copied"
+                Toast.makeText(this, "کپی شد", Toast.LENGTH_SHORT).show()
+            }
+            line.addView(label, LinearLayout.LayoutParams(0, dp(34), 1f))
+            line.addView(copyCount, LinearLayout.LayoutParams(-2, dp(34)))
+            line.addView(copyButton, LinearLayout.LayoutParams(dp(42), dp(30)).apply { marginStart = dp(3) })
+            container.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+
+            if (protocol == "https" && item.contains("SNI:")) {
+                val sni = Regex("SNI:\\s*([^|\\n]+)").find(item)?.groupValues?.getOrNull(1)?.trim()
+                if (!sni.isNullOrBlank() && sni != "بدون SNI") {
+                    container.addView(TextView(this).apply {
+                        text = "SNI: $sni"
+                        textSize = 9f
+                        setTextColor(Color.rgb(80, 95, 115))
+                        setPadding(dp(7), 0, dp(7), dp(4))
+                    }, LinearLayout.LayoutParams(-1, -2))
+                }
+            }
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
