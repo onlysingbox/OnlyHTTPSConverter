@@ -184,10 +184,10 @@ class MainActivity : Activity() {
         if (name.equals(ip, ignoreCase = true) || !isDnsName(name)) null else name
     } catch (_: Exception) { null }
 
-    private fun discoverCertificateNames(host: String, port: Int): List<String> {
+    private fun discoverCertificateNames(host: String, port: Int, sni: String? = null): List<String> {
         var socket: SSLSocket? = null
         return try {
-            socket = createTlsSocket(host, port, null, verifyHostname = false)
+            socket = createTlsSocket(host, port, sni, verifyHostname = false)
             socket.startHandshake()
             val certificate = socket.session.peerCertificates.firstOrNull() as? X509Certificate
             certificate?.subjectAlternativeNames.orEmpty().mapNotNull { entry ->
@@ -237,6 +237,9 @@ class MainActivity : Activity() {
             resultsView.text = "فرمت ورودی نامعتبر است. نمونه: 1.2.3.4:8080"
             return
         }
+        val manualSnis = sniInput.text.toString().lines().map {
+            it.trim().trimEnd('.').lowercase(Locale.US)
+        }.filter { isDnsName(it) }.distinct()
         val user = usernameInput.text.toString()
         val pass = passwordInput.text.toString()
         if (user.isEmpty() && pass.isNotEmpty()) {
@@ -262,9 +265,27 @@ class MainActivity : Activity() {
             val task = executor.submit {
                 try {
                     val ports = (listOf(proxy.port) + portsToTry).distinct()
+                    val ptrName = discoverPtrName(proxy.host)
                     for (port in ports) {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) break
-                        if (testHttpsProxy(proxy.host, port, null, user, pass, verifyHostname = false)) {
+
+                        // Many HTTPS proxies require SNI even before they accept CONNECT.
+                        // Try the user-provided SNI, reverse-DNS name, certificate SAN names,
+                        // and finally a no-SNI handshake. Hostname verification belongs to
+                        // stage two; stage one only confirms TLS + a successful proxy CONNECT.
+                        val certificateNames = discoverCertificateNames(proxy.host, port, ptrName)
+                        val candidates = (manualSnis + listOfNotNull(ptrName) + certificateNames + listOf(""))
+                            .distinct()
+                        var proxyConfirmed = false
+                        for (candidate in candidates) {
+                            if (cancelled.get() || Thread.currentThread().isInterrupted) break
+                            val sni = candidate.ifEmpty { null }
+                            if (testHttpsProxy(proxy.host, port, sni, user, pass, verifyHostname = false)) {
+                                proxyConfirmed = true
+                                break
+                            }
+                        }
+                        if (proxyConfirmed) {
                             val item = ProxyAddress(proxy.host, port)
                             synchronized(confirmed) {
                                 if (confirmed.none { it.host == item.host && it.port == item.port }) {
