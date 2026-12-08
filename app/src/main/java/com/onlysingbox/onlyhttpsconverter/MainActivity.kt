@@ -276,6 +276,9 @@ class MainActivity : Activity() {
                 ?: ip
             if (host.isNullOrBlank() || port.isNullOrBlank()) return@forEach
             val address = "$host:$port"
+            val shownValue = if (protocol == "sni") {
+                Regex("SNI:\\s*([^\\n]+)").find(item)?.groupValues?.getOrNull(1)?.trim() ?: item
+            } else address
             val line = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -283,7 +286,7 @@ class MainActivity : Activity() {
                 background = rounded(Color.argb(110, 255, 255, 255), dp(8), Color.argb(55, 100, 116, 139))
             }
             val label = TextView(this).apply {
-                text = address
+                text = shownValue
                 textSize = 10.5f
                 setTextColor(Color.rgb(30, 41, 59))
                 setSingleLine(true)
@@ -303,7 +306,7 @@ class MainActivity : Activity() {
             }
             copyButton.setOnClickListener {
                 val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("proxy", "$protocol :$address"))
+                clipboard.setPrimaryClip(ClipData.newPlainText("proxy", if (protocol == "sni") shownValue else "$protocol :$address"))
                 Toast.makeText(this, "کپی شد", Toast.LENGTH_SHORT).show()
             }
             line.addView(label, LinearLayout.LayoutParams(0, dp(34), 1f))
@@ -400,7 +403,8 @@ class MainActivity : Activity() {
                 }
             }
             if (found != null) synchronized(finalResults) {
-                if (!finalResults.contains(found)) finalResults.add(found)
+                val entry = "IP: ${proxy.host}: ${proxy.port}\nSNI: " + found
+                if (!finalResults.contains(entry)) finalResults.add(entry)
             }
             runOnUiThread {
                 refreshResultCards()
@@ -597,8 +601,17 @@ class MainActivity : Activity() {
             val task = executor.submit {
                 try {
                     val httpMs = testHttpProxy(proxy.host, proxy.port, user, pass)
-                    if (httpMs != null) synchronized(httpFindings) {
-                        httpFindings.add("HTTP: ${proxy.host}:${proxy.port} | CONNECT موفق | ${httpMs} ms")
+                    if (httpMs != null) {
+                        synchronized(httpFindings) {
+                            if (httpFindings.none { it.contains("${proxy.host}:${proxy.port}") }) {
+                                httpFindings.add("HTTP: ${proxy.host}:${proxy.port} | ${httpMs} ms")
+                            }
+                        }
+                        if (testTlsHandshake(proxy.host, proxy.port)) synchronized(httpSslFindings) {
+                            if (httpSslFindings.none { it.contains("${proxy.host}:${proxy.port}") }) {
+                                httpSslFindings.add("IP: ${proxy.host}:${proxy.port}")
+                            }
+                        }
                     }
                     val ports = (listOf(proxy.port) + scanPorts).distinct()
                     val ptrName = discoverPtrName(proxy.host)
@@ -630,9 +643,7 @@ class MainActivity : Activity() {
                             synchronized(httpsFindings) {
                                 httpsFindings.add("HTTPS: ${proxy.host}:${port} | ${origin} | SNI: ${selectedSni ?: "بدون SNI"} | ${httpsMs} ms")
                             }
-                            if (port == proxy.port) synchronized(httpSslFindings) {
-                                httpSslFindings.add("IP: ${proxy.host}\\nPORT: ${port}\\nHTTPS CONNECT: موفق")
-                            }
+                            // HTTPS proxy result is kept in the HTTPS card only.
                         }
                     }
                 } catch (_: Exception) {
@@ -662,17 +673,8 @@ class MainActivity : Activity() {
         val httpsSnapshot = synchronized(httpsFindings) { httpsFindings.toList() }
         refreshResultCards()
         resultsView.text = buildString {
-            append("مرحله اول تمام شد.\nHTTP سالم: ${httpSnapshot.size} عدد\nHTTPS پیدا شده: ${snapshot.size} عدد\n")
-            if (httpSnapshot.isNotEmpty()) {
-                append("\n--- پراکسی‌های HTTP پاسخ‌گو ---\n")
-                append(httpSnapshot.joinToString("\n"))
-            } else append("\nهیچ HTTP CONNECT موفقی روی پورت ورودی پیدا نشد.")
-            if (httpsSnapshot.isNotEmpty()) {
-                append("\n\n--- پورت‌های HTTPS تأییدشده ---\n")
-                append(httpsSnapshot.joinToString("\n"))
-                append("\n\nبرای بررسی نهایی SNI و URLTest دکمه مرحله ۲ را بزن.")
-                sniButton.isEnabled = true
-            } else append("\n\nHTTPS Proxy واقعی روی پورت‌های آزمایش‌شده پیدا نشد.")
+            append("بررسی تمام شد. HTTP: ${httpSnapshot.size} | HTTPS: ${snapshot.size}")
+            if (httpsSnapshot.isNotEmpty()) sniButton.isEnabled = true
             if (invalidCount > 0) append("\nورودی نامعتبر: $invalidCount")
             if (cancelled.get()) append("\nاسکن به درخواست شما متوقف شد.")
         }
