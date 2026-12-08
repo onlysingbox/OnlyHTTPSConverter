@@ -150,13 +150,31 @@ class MainActivity : Activity() {
 
     private data class ProxyAddress(val host: String, val port: Int)
 
+    // Accept plain IP:PORT as well as URL forms such as
+    // http://1.2.3.4:8080 and https://1.2.3.4:8443.
+    // Ignore optional URL paths, query strings, fragments, and copy/paste wrappers.
     private fun parseProxy(line: String): ProxyAddress? {
-        val value = line.trim().replaceFirst(Regex("(?i)^https?://"), "")
-            .substringBefore('/').substringBefore('?')
-        val separator = value.lastIndexOf(':')
-        if (separator <= 0 || separator == value.lastIndex) return null
-        val host = value.substring(0, separator).trim()
-        val port = value.substring(separator + 1).toIntOrNull() ?: return null
+        val cleaned = line.trim()
+            .removePrefix("\uFEFF")
+            .trim()
+            .trim('"', '\'', ',', ';')
+        if (cleaned.isEmpty()) return null
+
+        val withoutScheme = cleaned.replaceFirst(
+            Regex("(?i)^(?:http|https)://"),
+            ""
+        )
+        val authority = withoutScheme
+            .substringBefore('#')
+            .substringBefore('?')
+            .substringBefore('/')
+            .trim()
+
+        val match = Regex("^([0-9]{1,3}(?:\\.[0-9]{1,3}){3}):([0-9]{1,5})$")
+            .matchEntire(authority) ?: return null
+        val host = match.groupValues[1]
+        val port = match.groupValues[2].toIntOrNull() ?: return null
+
         if (!isIpv4(host) || port !in 1..65535) return null
         return ProxyAddress(host, port)
     }
