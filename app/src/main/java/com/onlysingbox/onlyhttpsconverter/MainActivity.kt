@@ -141,6 +141,7 @@ class MainActivity : Activity() {
             textSize = 13f
             setTextColor(Color.rgb(35, 49, 72))
             setTextIsSelectable(true)
+            gravity = Gravity.TOP or Gravity.RIGHT
             setPadding(dp(12), dp(12), dp(12), dp(16))
             background = rounded(Color.WHITE, dp(14), Color.rgb(220, 228, 240))
         }
