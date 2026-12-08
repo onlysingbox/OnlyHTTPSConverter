@@ -36,6 +36,8 @@ jobs:
           test -n "$KEYSTORE_BASE64" || (echo "Missing GitHub secret ANDROID_KEYSTORE_BASE64" && exit 1)
           mkdir -p "$RUNNER_TEMP/signing"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/release.jks"
+      - name: Verify release version
+        run: grep -q 'versionName = "1.0.4"' app/build.gradle.kts
       - name: Build signed release APK
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/signing/release.jks
