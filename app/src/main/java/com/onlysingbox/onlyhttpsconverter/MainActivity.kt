@@ -360,7 +360,7 @@ class MainActivity : Activity() {
                     val count = done.incrementAndGet()
                     runOnUiThread {
                         if (stage == Stage.SCANNING) {
-                            resultsView.text = "مرحله اول: ${count} از $total بررسی شد\nHTTPS: ${found.get()} عدد" +
+                            resultsView.text = "مرحله اول: ${count} از $total بررسی شد\n\u200FHTTPS\u200F پیدا شده: ${found.get()} عدد" +
                                 if (cancelled.get()) "\nاسکن متوقف شد." else ""
                             if (count == total || cancelled.get()) finishStageOne(invalidCount)
                         }
@@ -378,7 +378,7 @@ class MainActivity : Activity() {
         scanButton.isEnabled = true
         val snapshot = synchronized(confirmed) { confirmed.toList() }
         resultsView.text = buildString {
-            append("مرحله اول تمام شد.\nHTTPS: ${snapshot.size} عدد\n")
+            append("مرحله اول تمام شد.\n\u200FHTTPS\u200F پیدا شده: ${snapshot.size} عدد\n")
             if (snapshot.isNotEmpty()) {
                 append("\n")
                 append(snapshot.joinToString("\n") { "${it.host}:${it.port}" })
