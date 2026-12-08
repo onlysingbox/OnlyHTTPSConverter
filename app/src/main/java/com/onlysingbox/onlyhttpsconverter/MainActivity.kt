@@ -148,15 +148,16 @@ class MainActivity : Activity() {
             setOnClickListener { stopCurrentWork() }
         }
         styleButton(stopButton, Color.rgb(220, 70, 70))
-        content.addView(stopButton, matchWidth())
-
         sniButton = Button(this).apply {
-            text = "مرحله ۲: پیدا کردن SNI معتبر"
+            text = "SNI فقط پیدا کردن"
             isEnabled = false
             setOnClickListener { startSniSearch() }
         }
         styleButton(sniButton, Color.rgb(124, 58, 237))
-        content.addView(sniButton, matchWidth())
+        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        actionRow.addView(stopButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(4) })
+        actionRow.addView(sniButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(4) })
+        content.addView(actionRow, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(6) })
 
         resultsView = TextView(this).apply {
             text = "ابتدا IP:PORTها را وارد کن و مرحله اول را اجرا کن."
@@ -199,14 +200,34 @@ class MainActivity : Activity() {
             background = rounded(fill, dp(13), accent)
             setPadding(dp(7), dp(7), dp(7), dp(7))
         }
-        val heading = TextView(this).apply {
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        heading.addView(TextView(this).apply {
             text = title
             textSize = 13f
             setTextColor(accent)
             gravity = Gravity.CENTER
             setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(dp(2), dp(2), dp(2), dp(6))
-        }
+        }, LinearLayout.LayoutParams(0, dp(29), 1f))
+        heading.addView(Button(this).apply {
+            text = "پاک"
+            textSize = 9f
+            isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
+            minimumHeight = dp(25)
+            setPadding(dp(4), 0, dp(4), 0)
+            backgroundTintList = ColorStateList.valueOf(Color.rgb(71, 85, 105))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                when (title) {
+                    "HTTP" -> httpFindings.clear()
+                    "HTTPS" -> { httpsFindings.clear(); confirmed.clear() }
+                    "HTTP + SSL" -> httpSslFindings.clear()
+                    "SNI" -> finalResults.clear()
+                }
+                refreshResultCards()
+            }
+        }, LinearLayout.LayoutParams(dp(38), dp(25)))
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(5), dp(5), dp(5), dp(5))
@@ -228,14 +249,10 @@ class MainActivity : Activity() {
 
     private fun refreshResultCards() {
         if (!::httpResultsView.isInitialized) return
-        renderResultItems(httpResultsView, synchronized(httpFindings) { httpFindings.toList() },
-            "HTTP سالم هنوز پیدا نشده", "http")
-        renderResultItems(httpsResultsView, synchronized(httpsFindings) { httpsFindings.toList() },
-            "HTTPS تأییدشده هنوز پیدا نشده", "https")
-        renderResultItems(httpSslResultsView, synchronized(httpSslFindings) { httpSslFindings.toList() },
-            "HTTP دارای SSL پیدا نشده", "http")
-        renderResultItems(sniResultsView, synchronized(finalResults) { finalResults.toList() },
-            "SNI معتبر هنوز پیدا نشده", "https")
+        renderResultItems(httpResultsView, synchronized(httpFindings) { httpFindings.toList() }, "—", "http")
+        renderResultItems(httpsResultsView, synchronized(httpsFindings) { httpsFindings.toList() }, "—", "https")
+        renderResultItems(httpSslResultsView, synchronized(httpSslFindings) { httpSslFindings.toList() }, "—", "ssl")
+        renderResultItems(sniResultsView, synchronized(finalResults) { finalResults.toList() }, "—", "sni")
     }
 
     private fun renderResultItems(container: LinearLayout, items: List<String>, empty: String, protocol: String) {
@@ -266,7 +283,7 @@ class MainActivity : Activity() {
                 background = rounded(Color.argb(110, 255, 255, 255), dp(8), Color.argb(55, 100, 116, 139))
             }
             val label = TextView(this).apply {
-                text = "$protocol :$address"
+                text = address
                 textSize = 10.5f
                 setTextColor(Color.rgb(30, 41, 59))
                 setSingleLine(true)
@@ -290,7 +307,16 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "کپی شد", Toast.LENGTH_SHORT).show()
             }
             line.addView(label, LinearLayout.LayoutParams(0, dp(34), 1f))
-            line.addView(copyButton, LinearLayout.LayoutParams(dp(42), dp(30)).apply { marginStart = dp(3) })
+            line.addView(copyButton, LinearLayout.LayoutParams(dp(35), dp(29)).apply { marginStart = dp(2) })
+            if (protocol == "http") {
+                line.addView(rowAction("toHTTPS", Color.rgb(14, 165, 233)) { testHttpRowAsHttps(address) },
+                    LinearLayout.LayoutParams(dp(57), dp(29)).apply { marginStart = dp(2) })
+                line.addView(rowAction("SSL", Color.rgb(217, 119, 6)) { testHttpRowSsl(address) },
+                    LinearLayout.LayoutParams(dp(39), dp(29)).apply { marginStart = dp(2) })
+            } else if (protocol == "https") {
+                line.addView(rowAction("SNI", Color.rgb(124, 58, 237)) { searchSniForAddress(address) },
+                    LinearLayout.LayoutParams(dp(39), dp(29)).apply { marginStart = dp(2) })
+            }
             container.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
             if (protocol == "https" && item.contains("SNI:")) {
@@ -304,6 +330,95 @@ class MainActivity : Activity() {
                     }, LinearLayout.LayoutParams(-1, -2))
                 }
             }
+        }
+    }
+
+    private fun rowAction(title: String, color: Int, action: () -> Unit): Button =
+        Button(this).apply {
+            text = title
+            textSize = 8f
+            isAllCaps = false
+            minWidth = 0
+            minimumWidth = 0
+            minimumHeight = dp(27)
+            setPadding(dp(1), 0, dp(1), 0)
+            backgroundTintList = ColorStateList.valueOf(color)
+            setTextColor(Color.WHITE)
+            setOnClickListener { action() }
+        }
+
+    private fun testHttpRowAsHttps(address: String) {
+        val proxy = parseProxy(address) ?: return
+        val user = usernameInput.text.toString()
+        val pass = passwordInput.text.toString()
+        executor.submit {
+            val ok = testHttpsProxy(proxy.host, proxy.port, null, user, pass, verifyHostname = false)
+            if (ok) {
+                synchronized(confirmed) {
+                    if (confirmed.none { it.host == proxy.host && it.port == proxy.port }) confirmed.add(proxy)
+                }
+                synchronized(httpsFindings) {
+                    if (httpsFindings.none { it.contains(address) }) httpsFindings.add("HTTPS: " + address)
+                }
+            }
+            runOnUiThread {
+                refreshResultCards()
+                if (ok) sniButton.isEnabled = true
+                Toast.makeText(this, if (ok) "HTTPS Proxy تأیید شد" else "HTTPS Proxy تأیید نشد", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun testHttpRowSsl(address: String) {
+        val proxy = parseProxy(address) ?: return
+        executor.submit {
+            val ok = testTlsHandshake(proxy.host, proxy.port)
+            if (ok) synchronized(httpSslFindings) {
+                if (httpSslFindings.none { it.contains(address) }) httpSslFindings.add(address)
+            }
+            runOnUiThread {
+                refreshResultCards()
+                Toast.makeText(this, if (ok) "TLS موفق" else "TLS ناموفق", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun searchSniForAddress(address: String) {
+        val proxy = parseProxy(address) ?: return
+        val user = usernameInput.text.toString()
+        val pass = passwordInput.text.toString()
+        executor.submit {
+            val ptr = discoverPtrName(proxy.host)
+            val certs = discoverCertificateNames(proxy.host, proxy.port)
+            val manual = sniInput.text.toString().lines().map { it.trim().trimEnd('.').lowercase(Locale.US) }
+                .filter { isDnsName(it) }
+            var found: String? = null
+            for (name in (manual + listOfNotNull(ptr) + certs).distinct()) {
+                if (testHttpsProxy(proxy.host, proxy.port, name, user, pass, verifyHostname = true)) {
+                    found = name
+                    break
+                }
+            }
+            if (found != null) synchronized(finalResults) {
+                if (!finalResults.contains(found)) finalResults.add(found)
+            }
+            runOnUiThread {
+                refreshResultCards()
+                Toast.makeText(this, found ?: "SNI معتبر پیدا نشد", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun testTlsHandshake(host: String, port: Int): Boolean {
+        var tls: SSLSocket? = null
+        return try {
+            tls = createTlsSocket(host, port, null, verifyHostname = false)
+            tls.startHandshake()
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { tls?.close() } catch (_: Exception) {}
         }
     }
 
