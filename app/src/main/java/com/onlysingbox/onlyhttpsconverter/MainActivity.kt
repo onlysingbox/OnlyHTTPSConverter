@@ -1,6 +1,9 @@
 package com.onlysingbox.onlyhttpsconverter
 
 import android.app.Activity
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -35,6 +38,7 @@ class MainActivity : Activity() {
     private val futures = Collections.synchronizedList(mutableListOf<Future<*>>())
     private val confirmed = Collections.synchronizedList(mutableListOf<ProxyAddress>())
     private val finalResults = Collections.synchronizedList(mutableListOf<String>())
+    private val selectedSnis = Collections.synchronizedMap(mutableMapOf<String, String>())
 
     private lateinit var proxiesInput: EditText
     private lateinit var sniInput: EditText
@@ -54,6 +58,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))
+            setBackgroundColor(Color.rgb(242, 246, 252))
         }
         val pageScroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -61,12 +66,14 @@ class MainActivity : Activity() {
         content.addView(TextView(this).apply {
             text = "OnlyHTTPSConverter"
             textSize = 23f
+            setTextColor(Color.rgb(26, 49, 84))
             setPadding(0, 0, 0, dp(6))
         }, matchWidth())
 
         content.addView(TextView(this).apply {
-            text = "مرحله اول: پیدا کردن HTTPS Proxy   |   مرحله دوم: پیدا کردن SNI معتبر"
+            text = "۱) TCP و پورت باز  ←  ۲) SSL/HTTPS  ←  ۳) SNI معتبر  ←  ۴) URLTest"
             textSize = 13f
+            setTextColor(Color.rgb(80, 96, 120))
             setPadding(0, 0, 0, dp(8))
         }, matchWidth())
 
@@ -85,6 +92,7 @@ class MainActivity : Activity() {
                 false
             }
         }
+        styleField(proxiesInput)
         content.addView(proxiesInput, LinearLayout.LayoutParams(-1, dp(132)).apply { bottomMargin = dp(8) })
 
         sniInput = field("SNI دستی اختیاری؛ هر نام در یک خط").apply {
@@ -92,20 +100,24 @@ class MainActivity : Activity() {
             minLines = 1
             maxLines = 2
         }
+        styleField(sniInput)
         content.addView(sniInput, LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(6) })
 
         usernameInput = field("Username (اختیاری)")
+        styleField(usernameInput)
         content.addView(usernameInput, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(6) })
 
         passwordInput = field("Password (اختیاری)").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
+        styleField(passwordInput)
         content.addView(passwordInput, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
 
         scanButton = Button(this).apply {
-            text = "مرحله ۱: پیدا کردن IP و پورت HTTPS"
+            text = "شروع بررسی: TCP سپس SSL/HTTPS"
             setOnClickListener { startProxyScan() }
         }
+        styleButton(scanButton, Color.rgb(37, 99, 235))
         content.addView(scanButton, matchWidth())
 
         stopButton = Button(this).apply {
@@ -113,20 +125,24 @@ class MainActivity : Activity() {
             isEnabled = false
             setOnClickListener { stopCurrentWork() }
         }
+        styleButton(stopButton, Color.rgb(220, 70, 70))
         content.addView(stopButton, matchWidth())
 
         sniButton = Button(this).apply {
-            text = "مرحله ۲: پیدا کردن SNI برای نتایج"
+            text = "مرحله ۲: پیدا کردن SNI معتبر"
             isEnabled = false
             setOnClickListener { startSniSearch() }
         }
+        styleButton(sniButton, Color.rgb(124, 58, 237))
         content.addView(sniButton, matchWidth())
 
         resultsView = TextView(this).apply {
             text = "ابتدا IP:PORTها را وارد کن و مرحله اول را اجرا کن."
             textSize = 13f
+            setTextColor(Color.rgb(35, 49, 72))
             setTextIsSelectable(true)
-            setPadding(0, dp(12), 0, dp(16))
+            setPadding(dp(12), dp(12), dp(12), dp(16))
+            background = rounded(Color.WHITE, dp(14), Color.rgb(220, 228, 240))
         }
         content.addView(resultsView, matchWidth())
 
@@ -142,6 +158,27 @@ class MainActivity : Activity() {
         textSize = 13f
         setSingleLine(false)
         setPadding(dp(10), dp(7), dp(10), dp(7))
+    }
+
+    private fun rounded(fill: Int, radius: Int, stroke: Int = fill) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = radius.toFloat()
+        setStroke(dp(1), stroke)
+    }
+
+    private fun styleField(view: EditText) {
+        view.setTextColor(Color.rgb(30, 41, 59))
+        view.setHintTextColor(Color.rgb(130, 145, 165))
+        view.background = rounded(Color.WHITE, dp(12), Color.rgb(205, 216, 232))
+    }
+
+    private fun styleButton(button: Button, color: Int) {
+        button.backgroundTintList = ColorStateList.valueOf(color)
+        button.setTextColor(Color.WHITE)
+        button.textSize = 13f
+        button.isAllCaps = false
+        button.minimumHeight = dp(48)
+        button.setPadding(dp(12), dp(8), dp(12), dp(8))
     }
 
     private fun matchWidth() = LinearLayout.LayoutParams(-1, -2).apply {
@@ -286,6 +323,8 @@ class MainActivity : Activity() {
                     val ptrName = discoverPtrName(proxy.host)
                     for (port in ports) {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) break
+                        // TCP reachability is checked before any TLS/SSL handshake.
+                        if (!testTcp(proxy.host, port)) continue
 
                         // Many HTTPS proxies require SNI even before they accept CONNECT.
                         // Try the user-provided SNI, reverse-DNS name, certificate SAN names,
@@ -392,7 +431,11 @@ class MainActivity : Activity() {
                                 break
                             }
                         }
-                        val output = "IP: ${proxy.host}\nPORT: ${proxy.port}\nSNI: ${selected ?: "پیدا نشد"}"
+                        if (selected != null) selectedSnis["${proxy.host}:${proxy.port}"] = selected
+                        val urlStart = System.nanoTime()
+                        val urlStatus = testUrlThroughHttpsProxy(proxy, selected, user, pass)
+                        val urlMs = (System.nanoTime() - urlStart) / 1_000_000
+                        val output = "IP: ${proxy.host}\nPORT: ${proxy.port}\nSNI: ${selected ?: "پیدا نشد"}\nURLTest: ${urlStatus ?: "ناموفق"}" + if (urlStatus == "204") " (${urlMs} ms)" else ""
                         synchronized(finalResults) { finalResults.add(output) }
                     }
                 } catch (_: Exception) {
@@ -442,6 +485,62 @@ class MainActivity : Activity() {
         sniButton.isEnabled = oldStage == Stage.FINDING_SNI && confirmed.isNotEmpty()
         stopButton.isEnabled = false
         resultsView.text = resultsView.text.toString().replace("\n\nدرخواست توقف ثبت شد...", "\n\nاسکن متوقف شد.")
+    }
+
+    private fun testTcp(host: String, port: Int): Boolean {
+        val socket = Socket()
+        return try {
+            socket.connect(InetSocketAddress(host, port), 1800)
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun testUrlThroughHttpsProxy(
+        proxy: ProxyAddress,
+        proxySni: String?,
+        username: String,
+        password: String
+    ): String? {
+        var outer: SSLSocket? = null
+        var inner: SSLSocket? = null
+        return try {
+            outer = createTlsSocket(proxy.host, proxy.port, proxySni, verifyHostname = proxySni != null)
+            outer.startHandshake()
+            val auth = if (username.isNotEmpty()) {
+                val token = Base64.getEncoder().encodeToString(
+                    "$username:$password".toByteArray(StandardCharsets.UTF_8)
+                )
+                "Proxy-Authorization: Basic $token\\r\\n"
+            } else ""
+            outer.outputStream.write(("CONNECT www.gstatic.com:443 HTTP/1.1\\r\\n" +
+                "Host: www.gstatic.com:443\\r\\n" + auth +
+                "Proxy-Connection: Keep-Alive\\r\\n\\r\\n").toByteArray(StandardCharsets.US_ASCII))
+            outer.outputStream.flush()
+            val connectLine = readHeader(outer).lineSequence().firstOrNull().orEmpty()
+            if (!Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+200(?:\\\\s|$)").containsMatchIn(connectLine)) {
+                return "CONNECT ناموفق"
+            }
+            inner = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(outer, "www.gstatic.com", 443, true) as SSLSocket
+            inner.soTimeout = 4500
+            inner.startHandshake()
+            inner.outputStream.write(("GET /generate_204 HTTP/1.1\\r\\n" +
+                "Host: www.gstatic.com\\r\\nConnection: close\\r\\n\\r\\n")
+                .toByteArray(StandardCharsets.US_ASCII))
+            inner.outputStream.flush()
+            val status = readHeader(inner).lineSequence().firstOrNull().orEmpty()
+            if (Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+204(?:\\\\s|$)").containsMatchIn(status)) "204"
+            else status.substringAfter(' ', "نامشخص").take(30)
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { inner?.close() } catch (_: Exception) {}
+            try { outer?.close() } catch (_: Exception) {}
+        }
     }
 
     private fun testHttpsProxy(
