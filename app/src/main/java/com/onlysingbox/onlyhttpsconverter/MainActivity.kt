@@ -423,11 +423,6 @@ class MainActivity : Activity() {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) break
                         if (!testTcp(proxy.host, port)) continue
                         val certificateNames = discoverCertificateNames(proxy.host, port, ptrName)
-                        if (port == proxy.port && (certificateNames.isNotEmpty() || ptrName != null)) {
-                            synchronized(httpSslFindings) {
-                                httpSslFindings.add("IP: ${proxy.host}\\nPORT: ${port}\\nSSL certificate: ${certificateNames.firstOrNull() ?: ptrName}")
-                            }
-                        }
                         val candidates = (manualSnis + listOfNotNull(ptrName) + certificateNames + listOf("")).distinct()
                         var selectedSni: String? = null
                         var httpsMs: Long? = null
@@ -451,6 +446,9 @@ class MainActivity : Activity() {
                             val origin = if (port == proxy.port) "پورت ورودی" else "پورت جایگزین"
                             synchronized(httpsFindings) {
                                 httpsFindings.add("HTTPS: ${proxy.host}:${port} | ${origin} | SNI: ${selectedSni ?: "بدون SNI"} | ${httpsMs} ms")
+                            }
+                            if (port == proxy.port) synchronized(httpSslFindings) {
+                                httpSslFindings.add("IP: ${proxy.host}\\nPORT: ${port}\\nHTTPS CONNECT: موفق")
                             }
                         }
                     }
