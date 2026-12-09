@@ -604,8 +604,8 @@ class MainActivity : Activity() {
     private fun parseProxyBatch(raw: String): Pair<List<ProxyAddress>, Int> {
         val unique = linkedMapOf<String, ProxyAddress>()
         var invalid = 0
-        raw.split('\n').forEach { original ->
-            val line = normalizeProxyText(original).trim().trimEnd('\r')
+        raw.lines().forEach { original ->
+            val line = normalizeProxyText(original).trim()
             if (line.isBlank() || line.trim() in setOf("```", "```text", "```txt")) return@forEach
             val proxy = parseProxy(line)
             if (proxy == null) {
