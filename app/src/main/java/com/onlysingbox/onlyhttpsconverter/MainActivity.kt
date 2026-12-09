@@ -384,25 +384,32 @@ class MainActivity : Activity() {
     private fun searchSniForAddress(address: String) { parseProxy(address)?.let { searchSniBatch(listOf(it), "h") } }
 
     private fun fetchIranSniCandidates(): List<String> {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = URL("https://raw.githubusercontent.com/NetScanner-X/SNI_Scanner/main/sni_lists/iran.txt")
-                .openConnection() as HttpURLConnection
-            connection.connectTimeout = 7000
-            connection.readTimeout = 7000
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("User-Agent", "OnlyHTTPSConverter/1.1.5")
-            if (connection.responseCode !in 200..299) return emptyList()
-            connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                lines.map { it.trim().trimEnd('.').lowercase(Locale.US) }
-                    .filter { it.isNotEmpty() && !it.startsWith("#") && isDnsName(it) }
-                    .distinct().toList()
+        val sources = listOf(
+            "https://raw.githubusercontent.com/NetScanner-X/SNI_Scanner/main/sni_lists/iran.txt",
+            "https://cdn.jsdelivr.net/gh/NetScanner-X/SNI_Scanner@main/sni_lists/iran.txt"
+        )
+        for (source in sources) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = URL(source).openConnection() as HttpURLConnection
+                connection.connectTimeout = 7000
+                connection.readTimeout = 7000
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("User-Agent", "OnlyHTTPSConverter/1.1.5")
+                if (connection.responseCode !in 200..299) continue
+                val names = connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.map { it.trim().trimEnd('.').lowercase(Locale.US) }
+                        .filter { it.isNotEmpty() && !it.startsWith("#") && isDnsName(it) }
+                        .distinct().toList()
+                }
+                if (names.isNotEmpty()) return names
+            } catch (_: Exception) {
+                // Try the next public mirror.
+            } finally {
+                connection?.disconnect()
             }
-        } catch (_: Exception) {
-            emptyList()
-        } finally {
-            connection?.disconnect()
         }
+        return emptyList()
     }
 
     private fun searchSniBatch(proxies: List<ProxyAddress>, source: String) {
@@ -664,7 +671,7 @@ class MainActivity : Activity() {
         refreshResultCards()
         resultsView.text = buildString {
             append("بررسی URL Test تمام شد. HTTP: ${httpSnapshot.size}")
-            sniButton.isEnabled = httpSnapshot.isNotEmpty()
+            sniButton.isEnabled = true
             if (invalidCount > 0) append("\nورودی نامعتبر: $invalidCount")
             if (cancelled.get()) append("\nاسکن به درخواست شما متوقف شد.")
         }
@@ -717,7 +724,7 @@ class MainActivity : Activity() {
         val oldStage = stage
         stage = Stage.IDLE
         scanButton.isEnabled = true
-        sniButton.isEnabled = oldStage == Stage.FINDING_SNI && confirmed.isNotEmpty()
+        sniButton.isEnabled = true
         stopButton.isEnabled = false
         resultsView.text = resultsView.text.toString().replace("\n\nدرخواست توقف ثبت شد...", "\n\nاسکن متوقف شد.")
     }
