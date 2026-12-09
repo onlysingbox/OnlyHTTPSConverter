@@ -395,7 +395,7 @@ class MainActivity : Activity() {
                 connection.connectTimeout = 7000
                 connection.readTimeout = 7000
                 connection.requestMethod = "GET"
-                connection.setRequestProperty("User-Agent", "OnlyHTTPSConverter/1.1.6")
+                connection.setRequestProperty("User-Agent", "OnlyHTTPSConverter/1.1.7")
                 if (connection.responseCode !in 200..299) continue
                 val names = connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.map { it.trim().trimEnd('.').lowercase(Locale.US) }
@@ -480,7 +480,7 @@ class MainActivity : Activity() {
             tls.outputStream.write((
                 "GET / HTTP/1.1\r\n" +
                 "Host: $domain\r\n" +
-                "User-Agent: OnlyHTTPSConverter/1.1.6\r\n" +
+                "User-Agent: OnlyHTTPSConverter/1.1.7\r\n" +
                 "Connection: close\r\n\r\n"
             ).toByteArray(StandardCharsets.US_ASCII))
             tls.outputStream.flush()
@@ -795,8 +795,10 @@ class MainActivity : Activity() {
         return ports.toList().take(120)
     }
 
+    // NekoBox-style URL test: HTTP CONNECT + TLS + generate_204 response.
     private fun testHttpProxy(host: String, port: Int, username: String, password: String): Long? {
         val socket = Socket()
+        var tls: SSLSocket? = null
         return try {
             val started = System.nanoTime()
             socket.connect(InetSocketAddress(host, port), 3500)
@@ -805,17 +807,36 @@ class MainActivity : Activity() {
                 val token = Base64.getEncoder().encodeToString("$username:$password".toByteArray(StandardCharsets.UTF_8))
                 "Proxy-Authorization: Basic $token\r\n"
             } else ""
-            socket.getOutputStream().write(("GET http://cp.cloudflare.com/ HTTP/1.1\r\n" +
-                "Host: cp.cloudflare.com\r\n" + auth +
-                "User-Agent: OnlyHTTPSConverter/1.1.6\r\n" +
-                "Connection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
-            socket.getOutputStream().flush()
-            val status = readHeader(socket).lineSequence().firstOrNull().orEmpty()
-            val code = Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})(?:\\s|$)").find(status)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            if (code != null && code in 200..399) (System.nanoTime() - started) / 1_000_000 else null
+            socket.outputStream.write((
+                "CONNECT www.gstatic.com:443 HTTP/1.1\r\n" +
+                "Host: www.gstatic.com:443\r\n" + auth +
+                "Proxy-Connection: Keep-Alive\r\n\r\n"
+            ).toByteArray(StandardCharsets.US_ASCII))
+            socket.outputStream.flush()
+            val connectLine = readHeader(socket).lineSequence().firstOrNull().orEmpty()
+            if (!Regex("^HTTP/\\d(?:\\.\\d)?\\s+200(?:\\s|$)").containsMatchIn(connectLine)) return null
+
+            tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(socket, "www.gstatic.com", 443, true) as SSLSocket
+            tls.soTimeout = 5000
+            tls.startHandshake()
+            tls.outputStream.write((
+                "GET /generate_204 HTTP/1.1\r\n" +
+                "Host: www.gstatic.com\r\n" +
+                "User-Agent: OnlyHTTPSConverter/1.1.7\r\n" +
+                "Connection: close\r\n\r\n"
+            ).toByteArray(StandardCharsets.US_ASCII))
+            tls.outputStream.flush()
+            val status = readHeader(tls).lineSequence().firstOrNull().orEmpty()
+            if (Regex("^HTTP/\\d(?:\\.\\d)?\\s+204(?:\\s|$)").containsMatchIn(status)) {
+                (System.nanoTime() - started) / 1_000_000
+            } else null
         } catch (_: Exception) {
             null
-        } finally { try { socket.close() } catch (_: Exception) {} }
+        } finally {
+            try { tls?.close() } catch (_: Exception) {}
+            try { socket.close() } catch (_: Exception) {}
+        }
     }
 
     private fun testTcp(host: String, port: Int): Boolean {
