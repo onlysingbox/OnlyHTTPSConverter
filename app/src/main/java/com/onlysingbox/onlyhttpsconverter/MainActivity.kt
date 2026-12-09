@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -51,6 +53,24 @@ class MainActivity : Activity() {
             gravity = Gravity.TOP or Gravity.START; minLines = 4; maxLines = 7; textSize = 13f
             setPadding(d(12),d(10),d(12),d(10)); background = bg(Color.WHITE, Color.rgb(204,216,233))
         }
+        var normalizingInput = false
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (normalizingInput || s == null) return
+                val raw = s.toString()
+                if (raw.any { it == ' ' || it == '\\t' || it == '\\r' || it == ',' || it == ';' }) {
+                    val normalized = normalizeInput(raw)
+                    if (normalized != raw) {
+                        normalizingInput = true
+                        input.setText(normalized)
+                        input.setSelection(input.text.length)
+                        normalizingInput = false
+                    }
+                }
+            }
+        })
         body.addView(input, LinearLayout.LayoutParams(-1,d(132)).apply { bottomMargin=d(9) })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         start = btn("شروع تست", Color.rgb(37,99,235)) { begin() }
@@ -78,7 +98,12 @@ class MainActivity : Activity() {
 
     private fun begin() {
         if(running) return
-        val parsed = parse(input.text.toString())
+        val normalized = normalizeInput(input.text.toString())
+        if (input.text.toString() != normalized) {
+            input.setText(normalized)
+            input.setSelection(input.text.length)
+        }
+        val parsed = parse(normalized)
         if(parsed.first.isEmpty()) { Toast.makeText(this,"IP:PORT معتبر وارد کن",Toast.LENGTH_SHORT).show(); return }
         found.clear(); drawRows(); cancelled.set(false); synchronized(jobs){jobs.clear()}
         running=true; start.isEnabled=false; stop.isEnabled=true
@@ -115,6 +140,9 @@ class MainActivity : Activity() {
     }
 
     private fun finishScan() { if(!running)return; running=false; start.isEnabled=true; stop.isEnabled=false; status.text="پایان تست | سرور سالم: "+found.size+" | مرتب‌شده بر اساس کمترین پینگ"; drawRows() }
+
+    private fun normalizeInput(raw:String):String =
+        raw.split(Regex("[\\s,;]+")).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\\n")
 
     private fun parse(raw:String):Pair<List<Proxy>,Int> {
         val map=linkedMapOf<String,Proxy>(); var bad=0
