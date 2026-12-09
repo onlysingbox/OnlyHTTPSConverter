@@ -60,7 +60,7 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {
                 if (normalizingInput || s == null) return
                 val raw = s.toString()
-                if (raw.any { it == ' ' || it == '\\t' || it == '\\r' || it == ',' || it == ';' }) {
+                if (raw.any { it.isWhitespace() || it == ',' || it == ';' }) {
                     val normalized = normalizeInput(raw)
                     if (normalized != raw) {
                         normalizingInput = true
