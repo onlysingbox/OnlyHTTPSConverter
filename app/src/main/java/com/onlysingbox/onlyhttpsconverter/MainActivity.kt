@@ -23,12 +23,14 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.*
 
 class MainActivity : Activity() {
-    private val pool = Executors.newFixedThreadPool(12)
+    private val pool = Executors.newFixedThreadPool(8)
+    private val probePool = Executors.newFixedThreadPool(24)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
@@ -155,7 +157,7 @@ class MainActivity : Activity() {
         found.clear(); sniFound.clear(); drawRows(); cancelled.set(false); synchronized(jobs){jobs.clear()}
         running=true; start.isEnabled=false; stop.isEnabled=true; findSni.isEnabled=false
         val list=parsed.first; val done=AtomicInteger(0); val count=AtomicInteger(0)
-        status.text="شروع تست "+list.size+" سرور... | همزمان: ۱۲"
+        status.text="شروع تست "+list.size+" سرور... | ۸ سرور همزمان، سه نوع اتصال موازی"
         list.forEach { p ->
             val job=pool.submit {
                 try {
@@ -213,10 +215,21 @@ class MainActivity : Activity() {
     }
 
     private fun check(p:Proxy):ResultProxy? {
-        testTlsProxy(p,null)?.let{return ResultProxy(p.host,p.port,"HTTPS",it)}
-        testConnectSsl(p)?.let{return ResultProxy(p.host,p.port,"HTTP+SSL",it)}
-        testPlain(p)?.let{return ResultProxy(p.host,p.port,"HTTP",it)}
-        return null
+        if (cancelled.get()) return null
+        val https = probePool.submit<Long?> { testTlsProxy(p,null) }
+        val httpSsl = probePool.submit<Long?> { testConnectSsl(p) }
+        val http = probePool.submit<Long?> { testPlain(p) }
+        try {
+            val httpsPing = try { https.get(10, TimeUnit.SECONDS) } catch (_:Exception) { https.cancel(true); null }
+            if (httpsPing != null) return ResultProxy(p.host,p.port,"HTTPS",httpsPing)
+            val httpSslPing = try { httpSsl.get(10, TimeUnit.SECONDS) } catch (_:Exception) { httpSsl.cancel(true); null }
+            if (httpSslPing != null) return ResultProxy(p.host,p.port,"HTTP+SSL",httpSslPing)
+            val httpPing = try { http.get(10, TimeUnit.SECONDS) } catch (_:Exception) { http.cancel(true); null }
+            if (httpPing != null) return ResultProxy(p.host,p.port,"HTTP",httpPing)
+            return null
+        } finally {
+            if (cancelled.get()) { https.cancel(true); httpSsl.cancel(true); http.cancel(true) }
+        }
     }
 
     private fun testTlsProxy(p:Proxy,sni:String?):Long? {
@@ -479,5 +492,5 @@ class MainActivity : Activity() {
     private fun bg(fill:Int,stroke:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=d(12).toFloat();setStroke(d(1),stroke)}
     private fun lp()=LinearLayout.LayoutParams(-1,-2)
     private fun d(v:Int)=(v*resources.displayMetrics.density).toInt()
-    override fun onDestroy(){cancelled.set(true);synchronized(jobs){jobs.forEach{it.cancel(true)}};pool.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){cancelled.set(true);synchronized(jobs){jobs.forEach{it.cancel(true)}};pool.shutdownNow();probePool.shutdownNow();super.onDestroy()}
 }
