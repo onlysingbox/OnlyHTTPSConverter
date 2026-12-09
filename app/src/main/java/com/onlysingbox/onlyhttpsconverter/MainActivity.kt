@@ -485,7 +485,7 @@ class MainActivity : Activity() {
             ).toByteArray(StandardCharsets.US_ASCII))
             tls.outputStream.flush()
             val statusLine = readHeader(tls).lineSequence().firstOrNull().orEmpty()
-            val code = Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+(\\\\d{3})(?:\\\\s|$)")
+            val code = Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})(?:\\s|$)")
                 .find(statusLine)?.groupValues?.getOrNull(1)?.toIntOrNull()
             if (code != null && code in 200..399) (System.nanoTime() - started) / 1_000_000 else null
         } catch (_: Exception) {
