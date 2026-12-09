@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         card.addView(View(this).apply { setBackgroundColor(Color.rgb(221,229,240)) },LinearLayout.LayoutParams(-1,d(1)))
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled=true; overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS }
         rows = LinearLayout(this).apply { orientation=1 }
-        scroll.addView(rows,ScrollView.LayoutParams(-1,-2))
+        scroll.addView(rows,LinearLayout.LayoutParams(-1,-2))
         card.addView(scroll,LinearLayout.LayoutParams(-1,d(390)))
         body.addView(card,lp())
         body.addView(TextView(this).apply { text="فقط پروکسی‌هایی نمایش داده می‌شوند که عبور ترافیک واقعی از آن‌ها تأیید شود."; textSize=11f; setTextColor(Color.rgb(92,107,128)); setPadding(d(3),d(9),d(3),d(5)) },lp())
@@ -97,7 +97,7 @@ class MainActivity : Activity() {
                         if(running) {
                             drawRows()
                             status.text="بررسی: "+n+" / "+list.size+"    |    سالم: "+count.get()+"    |    ورودی نامعتبر: "+parsed.second
-                            if(n==list.size) finish()
+                            if(n==list.size) finishScan()
                         }
                     }
                 }
@@ -114,7 +114,7 @@ class MainActivity : Activity() {
         status.text="اسکن متوقف شد. نتایج تأییدشده حفظ شدند."
     }
 
-    private fun finish() { if(!running)return; running=false; start.isEnabled=true; stop.isEnabled=false; status.text="پایان تست | سرور سالم: "+found.size+" | مرتب‌شده بر اساس کمترین پینگ"; drawRows() }
+    private fun finishScan() { if(!running)return; running=false; start.isEnabled=true; stop.isEnabled=false; status.text="پایان تست | سرور سالم: "+found.size+" | مرتب‌شده بر اساس کمترین پینگ"; drawRows() }
 
     private fun parse(raw:String):Pair<List<Proxy>,Int> {
         val map=linkedMapOf<String,Proxy>(); var bad=0
