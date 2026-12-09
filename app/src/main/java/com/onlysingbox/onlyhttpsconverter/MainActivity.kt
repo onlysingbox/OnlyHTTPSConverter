@@ -52,7 +52,7 @@ class MainActivity : Activity() {
             setPadding(d(12),d(10),d(12),d(10)); background = bg(Color.WHITE, Color.rgb(204,216,233))
         }
         body.addView(input, LinearLayout.LayoutParams(-1,d(132)).apply { bottomMargin=d(9) })
-        val actions = LinearLayout(this).apply { orientation = 0 }
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         start = btn("شروع تست", Color.rgb(37,99,235)) { begin() }
         stop = btn("توقف", Color.rgb(220,65,75)) { halt() }.apply { isEnabled=false }
         val clear = btn("پاک کردن همه", Color.rgb(71,85,105)) { if(running) halt(); cancelled.set(true); input.text.clear(); found.clear(); drawRows(); status.text="ورودی و همه نتایج پاک شدند" }
