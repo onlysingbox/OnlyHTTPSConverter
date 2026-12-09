@@ -65,6 +65,15 @@ class MainActivity : Activity() {
             setPadding(d(12),d(10),d(12),d(10)); background = bg(Color.WHITE, Color.rgb(168,199,229))
         }
         var normalizingInput = false
+        input.setOnTouchListener { v, event ->
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -104,6 +113,7 @@ class MainActivity : Activity() {
         outputCard.addView(header,lp())
         outputCard.addView(View(this).apply { setBackgroundColor(Color.rgb(194,225,208)) },LinearLayout.LayoutParams(-1,d(1)))
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled=true; overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS }
+        enableIndependentScroll(scroll)
         rows = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         scroll.addView(rows,LinearLayout.LayoutParams(-1,-2))
         outputCard.addView(scroll,LinearLayout.LayoutParams(-1,d(132)))
@@ -116,6 +126,7 @@ class MainActivity : Activity() {
         cell(sniHeader,"IP",1.6f,true);cell(sniHeader,"Port",0.75f,true);cell(sniHeader,"Type",0.9f,true);cell(sniHeader,"SNI",1.7f,true);cell(sniHeader,"Port New",0.9f,true);cell(sniHeader,"کپی",0.7f,true)
         sniCard.addView(sniHeader,lp());sniCard.addView(View(this).apply{setBackgroundColor(Color.rgb(218,199,241))},LinearLayout.LayoutParams(-1,d(1)))
         val sniScroll=ScrollView(this).apply{isVerticalScrollBarEnabled=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
+        enableIndependentScroll(sniScroll)
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
         sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
@@ -440,6 +451,18 @@ class MainActivity : Activity() {
                 line.addView(TextView(this).apply{text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(112,64,170));setOnClickListener{copyText(r.host+":"+r.port+"  SNI: "+r.sni+(r.newPort?.let{"  Port New: $it"} ?: ""))}},LinearLayout.LayoutParams(0,d(34),0.7f))
                 sniRows.addView(line,lp());sniRows.addView(View(this).apply{setBackgroundColor(Color.rgb(228,216,241))},LinearLayout.LayoutParams(-1,d(1)))
             }
+        }
+    }
+
+    private fun enableIndependentScroll(scroll: ScrollView) {
+        scroll.setOnTouchListener { v, event ->
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
         }
     }
 
