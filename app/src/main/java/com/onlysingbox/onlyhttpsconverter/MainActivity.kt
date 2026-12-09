@@ -385,7 +385,12 @@ class MainActivity : Activity() {
                     val names = (manual + listOfNotNull(discoverPtrName(proxy.host)) + discoverCertificateNames(proxy.host, proxy.port)).distinct()
                     for (name in names) {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) break
-                        if (testHttpsProxy(proxy.host, proxy.port, name, user, pass, true)) {
+                        val valid = if (source == "h") {
+                            testHttpsProxy(proxy.host, proxy.port, name, user, pass, true)
+                        } else {
+                            testTlsSni(proxy.host, proxy.port, name)
+                        }
+                        if (valid) {
                             synchronized(finalResults) { val v = "$source $name"; if (!finalResults.contains(v)) finalResults.add(v) }
                             break
                         }
@@ -398,6 +403,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun testTlsSni(host: String, port: Int, sni: String): Boolean {
+        var tls: SSLSocket? = null
+        return try {
+            tls = createTlsSocket(host, port, sni, verifyHostname = true)
+            tls.startHandshake()
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { tls?.close() } catch (_: Exception) {}
+        }
+    }
     private fun testTlsHandshake(host: String, port: Int): Boolean {
         var tls: SSLSocket? = null
         return try {
@@ -599,7 +616,7 @@ class MainActivity : Activity() {
         scanButton.isEnabled = true
         sniButton.isEnabled = true
         sniButton.isEnabled = synchronized(httpFindings) { httpFindings.isNotEmpty() }
-        resultsView.text = "نتیجه مرحله دوم:\n\n" +
+        resultsView.text = "SNI: " +
             synchronized(finalResults) { finalResults.toList() }.joinToString("\n\n") +
             if (cancelled.get()) "\n\nجست‌وجو متوقف شد." else ""
     }
