@@ -146,7 +146,7 @@ class MainActivity : Activity() {
         styleButton(stopButton, Color.rgb(220, 70, 70))
         sniButton = Button(this).apply {
             text = "فقط پیدا کردن SNI"
-            isEnabled = false
+            isEnabled = true
             setOnClickListener { startSniSearch() }
         }
         styleButton(sniButton, Color.rgb(124, 58, 237))
@@ -702,7 +702,6 @@ class MainActivity : Activity() {
         stopButton.isEnabled = false
         scanButton.isEnabled = true
         sniButton.isEnabled = true
-        sniButton.isEnabled = synchronized(httpFindings) { httpFindings.isNotEmpty() }
         resultsView.text = "SNI: " +
             synchronized(finalResults) { finalResults.toList() }.joinToString("\n\n") +
             if (cancelled.get()) "\n\nجست‌وجو متوقف شد." else ""
@@ -746,15 +745,15 @@ class MainActivity : Activity() {
             socket.soTimeout = 5000
             val auth = if (username.isNotEmpty()) {
                 val token = Base64.getEncoder().encodeToString("$username:$password".toByteArray(StandardCharsets.UTF_8))
-                "Proxy-Authorization: Basic $token\\r\\n"
+                "Proxy-Authorization: Basic $token\r\n"
             } else ""
-            socket.getOutputStream().write(("GET http://cp.cloudflare.com/ HTTP/1.1\\r\\n" +
-                "Host: cp.cloudflare.com\\r\\n" + auth +
-                "User-Agent: OnlyHTTPSConverter/1.1.5\\r\\n" +
-                "Connection: close\\r\\n\\r\\n").toByteArray(StandardCharsets.US_ASCII))
+            socket.getOutputStream().write(("GET http://cp.cloudflare.com/ HTTP/1.1\r\n" +
+                "Host: cp.cloudflare.com\r\n" + auth +
+                "User-Agent: OnlyHTTPSConverter/1.1.5\r\n" +
+                "Connection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             socket.getOutputStream().flush()
             val status = readHeader(socket).lineSequence().firstOrNull().orEmpty()
-            val code = Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+(\\\\d{3})(?:\\\\s|$)").find(status)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val code = Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})(?:\\s|$)").find(status)?.groupValues?.getOrNull(1)?.toIntOrNull()
             if (code != null && code in 200..399) (System.nanoTime() - started) / 1_000_000 else null
         } catch (_: Exception) {
             null
