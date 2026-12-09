@@ -98,7 +98,7 @@ class MainActivity : Activity() {
         val outputCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(229,249,240),Color.rgb(104,190,145)) }
         outputCard.addView(TextView(this).apply { text="نتایج تست"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,112,75)); setPadding(d(3),0,d(3),d(6)) },lp())
         val header = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
-        cell(header,"IP",2.1f,true); cell(header,"Port",0.9f,true); cell(header,"Type / SNI",2.0f,true); cell(header,"Ping",0.9f,true); cell(header,"کپی",0.7f,true)
+        cell(header,"IP",1.9f,true); cell(header,"Port",0.8f,true); cell(header,"Type / SNI",1.8f,true); cell(header,"Ping",0.8f,true); cell(header,"Speed",0.9f,true); cell(header,"کپی",0.7f,true)
         outputCard.addView(header,lp())
         outputCard.addView(View(this).apply { setBackgroundColor(Color.rgb(194,225,208)) },LinearLayout.LayoutParams(-1,d(1)))
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled=true; overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS }
@@ -231,7 +231,7 @@ class MainActivity : Activity() {
         var s:Socket?=null
         return try {
             val t=System.nanoTime(); s=Socket(); s.connect(InetSocketAddress(p.host,p.port),3500); s.soTimeout=5500
-            s.getOutputStream().write(("GET http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyProxyChecker/1.3.0\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+            s.getOutputStream().write(("GET http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyProxyChecker/1.3.1\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             s.getOutputStream().flush()
             val line=header(s).lineSequence().firstOrNull().orEmpty()
             if(Regex("^HTTP/\\d(?:\\.\\d)?\\s+(?:2\\d\\d|3\\d\\d)(?:\\s|$)").containsMatchIn(line))ms(t) else null
@@ -246,29 +246,40 @@ class MainActivity : Activity() {
             return
         }
         cancelled.set(false); sniFound.clear(); sniRunning=true; findSni.isEnabled=false; start.isEnabled=false; stop.isEnabled=true
-        val done=AtomicInteger(0); val total=targets.size
-        status.text="جست‌وجوی دامنه‌های مرتبط و آزمایش SNI برای "+total+" سرور..."
-        targets.forEach { base ->
+        val groups=targets.groupBy{it.host}.entries.toList()
+        val done=AtomicInteger(0); val total=groups.size
+        status.text="جست‌وجوی دامنه‌های مرتبط و آزمایش SNI برای "+total+" IP..."
+        groups.forEach { group ->
             val job=pool.submit {
                 try {
                     if(!cancelled.get()) {
-                        val endpoint = if(base.type=="HTTPS") Proxy(base.host,base.port) else findHttpsPort(base)
-                        if(endpoint!=null && !cancelled.get()) {
-                            if(base.type=="HTTP+SSL") {
-                                val httpsRow=ResultProxy(endpoint.host,endpoint.port,"HTTPS",testTlsProxy(endpoint,null) ?: base.ping)
-                                found[endpoint.host+":"+endpoint.port+":HTTPS"]=httpsRow
+                        val host=group.key
+                        val candidates=discoverSniCandidates(host)
+                        val endpoints=linkedMapOf<Int,Pair<Proxy,Long>>()
+                        group.value.forEach { base ->
+                            if(!cancelled.get()) {
+                                if(base.type=="HTTPS") endpoints[base.port]=Pair(Proxy(host,base.port),base.ping)
+                                else findHttpsPort(base,candidates)?.let { endpoints[it.first.port]=it }
                             }
-                            val candidates=discoverSniCandidates(endpoint.host)
-                            val tested=mutableListOf<ResultProxy>()
-                            candidates.forEach { domain ->
-                                if(!cancelled.get()) {
-                                    val metric=testSni(endpoint,domain)
-                                    if(metric!=null) tested.add(ResultProxy(endpoint.host,endpoint.port,"SNI",metric.first,domain,metric.second))
+                        }
+                        val tested=mutableListOf<ResultProxy>()
+                        endpoints.values.forEach { endpointInfo ->
+                            val endpoint=endpointInfo.first
+                            if(!cancelled.get()) {
+                                val isOriginalHttps=group.value.any{it.type=="HTTPS" && it.port==endpoint.port}
+                                if(!isOriginalHttps) {
+                                    found[host+":"+endpoint.port+":HTTPS"]=ResultProxy(host,endpoint.port,"HTTPS",endpointInfo.second)
+                                }
+                                candidates.forEach { domain ->
+                                    if(!cancelled.get()) {
+                                        val metric=testSni(endpoint,domain)
+                                        if(metric!=null) tested.add(ResultProxy(host,endpoint.port,"SNI",metric.first,domain,metric.second))
+                                    }
                                 }
                             }
-                            tested.sortedWith(compareByDescending<ResultProxy>{it.speed}.thenBy{it.ping}).take(2).forEach { r ->
-                                sniFound[r.host+":"+r.port+":"+r.sni]=r
-                            }
+                        }
+                        tested.sortedWith(compareByDescending<ResultProxy>{it.speed}.thenBy{it.ping}).take(2).forEach { r ->
+                            sniFound[r.host+":"+r.port+":"+r.sni]=r
                         }
                     }
                 } finally {
@@ -276,7 +287,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         if(sniRunning) {
                             drawRows()
-                            status.text="بررسی SNI: $n / $total | SNI تأییدشده: "+sniFound.size
+                            status.text="بررسی SNI: $n / $total IP | SNI تأییدشده: "+sniFound.size
                             if(n==total) finishSni()
                         }
                     }
@@ -286,12 +297,19 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun findHttpsPort(base:ResultProxy):Proxy? {
+    private fun findHttpsPort(base:ResultProxy,candidates:List<String>):Pair<Proxy,Long>? {
         val ports=listOf(443,8443,2053,2083,2087,2096,9443,10443).filter{it!=base.port}
         for(port in ports) {
             if(cancelled.get())return null
             val p=Proxy(base.host,port)
-            if(testTlsProxy(p,null)!=null)return p
+            val withoutSni=testTlsProxy(p,null)
+            if(withoutSni!=null)return Pair(p,withoutSni)
+            candidates.take(6).forEach { domain ->
+                if(!cancelled.get()) {
+                    val withSni=testTlsProxy(p,domain)
+                    if(withSni!=null)return Pair(p,withSni)
+                }
+            }
         }
         return null
     }
@@ -305,7 +323,7 @@ class MainActivity : Activity() {
         var connection:HttpURLConnection?=null
         try {
             connection=URL("https://api.hackertarget.com/reverseiplookup/?q=$host").openConnection() as HttpURLConnection
-            connection.connectTimeout=4500; connection.readTimeout=4500; connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.0")
+            connection.connectTimeout=4500; connection.readTimeout=4500; connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.1")
             connection.inputStream.bufferedReader().useLines { lines ->
                 lines.take(40).forEach { line ->
                     val domain=line.trim().trimEnd('.').lowercase()
@@ -318,7 +336,7 @@ class MainActivity : Activity() {
             if(cancelled.get())false else try {
                 InetAddress.getAllByName(domain).any{it.hostAddress.substringBefore('%')==ip}
             } catch(_:Exception){false}
-        }.take(20)
+        }.take(12)
     }
 
     private fun testSni(p:Proxy,domain:String):Pair<Long,Double>? {
@@ -335,7 +353,7 @@ class MainActivity : Activity() {
             if(!connectTo(outer,"speed.cloudflare.com:443"))return null
             inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
             inner.soTimeout=7000; inner.startHandshake()
-            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.1\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             inner.getOutputStream().flush()
             val response=header(inner)
             if(!Regex("^HTTP/1\\.[01] 200(?:\\s|$)",RegexOption.MULTILINE).containsMatchIn(response))return null
@@ -369,7 +387,7 @@ class MainActivity : Activity() {
     private fun connect(s:Socket):Boolean = connectTo(s,"www.gstatic.com:443")
 
     private fun get204(s:Socket):Boolean {
-        s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+        s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.1\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
         s.getOutputStream().flush()
         return Regex("^HTTP/\\d(?:\\.\\d)?\\s+204(?:\\s|$)").containsMatchIn(header(s).lineSequence().firstOrNull().orEmpty())
     }
@@ -397,9 +415,9 @@ class MainActivity : Activity() {
         if(list.isEmpty()){rows.addView(TextView(this).apply{text="هنوز پروکسی سالمی پیدا نشده است";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(100,125,112));setPadding(d(8),d(24),d(8),d(24))},lp());return}
         list.forEachIndexed { i,r ->
             val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(243,251,246))}
-            cell(line,r.host,2.1f,false);cell(line,r.port.toString(),0.9f,false)
+            cell(line,r.host,1.9f,false);cell(line,r.port.toString(),0.8f,false)
             val typeText=if(r.sni!=null) "SNI: "+r.sni else r.type
-            cell(line,typeText,2.0f,false);cell(line,if(r.speed>0) r.ping.toString()+"ms" else r.ping.toString(),0.9f,false)
+            cell(line,typeText,1.8f,false);cell(line,r.ping.toString()+"ms",0.8f,false);cell(line,if(r.speed>0) r.speed.toInt().toString()+"K" else "-",0.9f,false)
             line.addView(TextView(this).apply{
                 text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(37,99,235))
                 setOnClickListener{val cb=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager;val value=if(r.sni!=null)r.host+":"+r.port+"  SNI: "+r.sni else r.host+":"+r.port;cb.setPrimaryClip(ClipData.newPlainText("proxy",value));Toast.makeText(this@MainActivity,"نتیجه کپی شد",Toast.LENGTH_SHORT).show()}
