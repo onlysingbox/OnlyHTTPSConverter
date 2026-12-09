@@ -418,6 +418,7 @@ class MainActivity : Activity() {
         val user = usernameInput.text.toString()
         val pass = passwordInput.text.toString()
         cancelled.set(false)
+        synchronized(finalResults) { finalResults.clear() }
         stage = Stage.FINDING_SNI
         stopButton.isEnabled = true
         scanButton.isEnabled = false
@@ -680,6 +681,7 @@ class MainActivity : Activity() {
     private fun startSniSearch() {
         if (stage != Stage.IDLE) return
         cancelled.set(false)
+        synchronized(finalResults) { finalResults.clear() }
         stage = Stage.FINDING_SNI
         stopButton.isEnabled = true
         scanButton.isEnabled = false
@@ -709,9 +711,13 @@ class MainActivity : Activity() {
         stopButton.isEnabled = false
         scanButton.isEnabled = true
         sniButton.isEnabled = true
-        resultsView.text = "SNI: " +
-            synchronized(finalResults) { finalResults.toList() }.joinToString("\n\n") +
-            if (cancelled.get()) "\n\nجست‌وجو متوقف شد." else ""
+        val sniSnapshot = synchronized(finalResults) { finalResults.toList() }
+        resultsView.text = when {
+            sniSnapshot.isNotEmpty() -> "SNI:\n" + sniSnapshot.joinToString("\n")
+            cancelled.get() -> "جست‌وجوی SNI متوقف شد."
+            resultsView.text.toString().contains("ناموفق") -> resultsView.text.toString()
+            else -> "SNI معتبر پیدا نشد."
+        }
     }
 
     private fun stopCurrentWork() {
