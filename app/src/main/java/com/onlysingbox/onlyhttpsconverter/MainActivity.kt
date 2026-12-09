@@ -125,7 +125,7 @@ class MainActivity : Activity() {
         val sniCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(243,235,255),Color.rgb(166,128,220)) }
         sniCard.addView(TextView(this).apply { text="نتایج SNI"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(99,54,151)); setPadding(d(3),0,d(3),d(6)) },lp())
         val sniHeader=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        cell(sniHeader,"IP",1.6f,true);cell(sniHeader,"Port",0.75f,true);cell(sniHeader,"Type",0.9f,true);cell(sniHeader,"SNI",1.7f,true);cell(sniHeader,"Port New",0.9f,true);cell(sniHeader,"کپی",0.7f,true)
+        cell(sniHeader,"IP",1.6f,true);cell(sniHeader,"Port",0.75f,true);cell(sniHeader,"Type",0.9f,true);cell(sniHeader,"SNI",1.7f,true);cell(sniHeader,"Port New",0.9f,true);cell(sniHeader,"کپی SNI",0.7f,true)
         sniCard.addView(sniHeader,lp());sniCard.addView(View(this).apply{setBackgroundColor(Color.rgb(218,199,241))},LinearLayout.LayoutParams(-1,d(1)))
         val sniScroll=ScrollView(this).apply{isVerticalScrollBarEnabled=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
         enableIndependentScroll(sniScroll)
@@ -434,7 +434,16 @@ class MainActivity : Activity() {
     private fun finishSni() {
         if(!sniRunning)return
         sniRunning=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=true
-        status.text="پایان جست‌وجوی SNI | تعداد نتیجه تأییدشده: "+sniFound.size+" | مرتب‌سازی بر اساس سرعت و پینگ"
+        // Remove extreme slow outliers relative to the median measured download speed.
+        val speeds=sniFound.values.map { it.speed }.sorted()
+        if(speeds.size>=5) {
+            val median=if(speeds.size%2==0) (speeds[speeds.size/2-1]+speeds[speeds.size/2])/2.0 else speeds[speeds.size/2]
+            val minimumSpeed=median*0.50
+            sniFound.values.filter { it.speed<minimumSpeed }.forEach { slow ->
+                sniFound.remove(slow.host+":"+slow.port+":"+slow.sni)
+            }
+        }
+        status.text="پایان جست‌وجوی SNI | نتایج کند حذف شدند | تعداد نهایی: "+sniFound.size
         drawRows()
     }
 
@@ -480,7 +489,7 @@ class MainActivity : Activity() {
             sList.forEachIndexed { i,r ->
                 val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(250,247,255))}
                 cell(line,r.host,1.6f,false);cell(line,r.port.toString(),0.75f,false);cell(line,r.type,0.9f,false);cell(line,r.sni,1.7f,false);cell(line,r.newPort?.toString() ?: "-",0.9f,false)
-                line.addView(TextView(this).apply{text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(112,64,170));setOnClickListener{copyText(r.host+":"+r.port+"  SNI: "+r.sni+(r.newPort?.let{"  Port New: $it"} ?: ""))}},LinearLayout.LayoutParams(0,d(34),0.7f))
+                line.addView(TextView(this).apply{text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(112,64,170));setOnClickListener{copyText(r.sni)}},LinearLayout.LayoutParams(0,d(34),0.7f))
                 sniRows.addView(line,lp());sniRows.addView(View(this).apply{setBackgroundColor(Color.rgb(228,216,241))},LinearLayout.LayoutParams(-1,d(1)))
             }
         }
