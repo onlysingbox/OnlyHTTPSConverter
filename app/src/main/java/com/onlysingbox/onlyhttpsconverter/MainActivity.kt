@@ -142,7 +142,7 @@ class MainActivity : Activity() {
     private fun finishScan() { if(!running)return; running=false; start.isEnabled=true; stop.isEnabled=false; status.text="پایان تست | سرور سالم: "+found.size+" | مرتب‌شده بر اساس کمترین پینگ"; drawRows() }
 
     private fun normalizeInput(raw:String):String =
-        raw.split(Regex("[\\s,;]+")).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\\n")
+        raw.split(Regex("[\\s,;]+")).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
 
     private fun parse(raw:String):Pair<List<Proxy>,Int> {
         val map=linkedMapOf<String,Proxy>(); var bad=0
