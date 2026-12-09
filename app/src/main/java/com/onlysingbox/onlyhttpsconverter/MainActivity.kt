@@ -471,8 +471,6 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun searchSniForAddress(address: String) { parseProxy(address)?.let { searchSniBatch(listOf(it), "h") } }
-
     private fun testTlsSni(host: String, port: Int, sni: String): Boolean {
         var tls: SSLSocket? = null
         return try {
