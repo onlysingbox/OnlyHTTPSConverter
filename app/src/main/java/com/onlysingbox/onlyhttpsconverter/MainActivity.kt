@@ -395,7 +395,7 @@ class MainActivity : Activity() {
                 connection.connectTimeout = 7000
                 connection.readTimeout = 7000
                 connection.requestMethod = "GET"
-                connection.setRequestProperty("User-Agent", "OnlyHTTPSConverter/1.1.5")
+                connection.setRequestProperty("User-Agent", "OnlyHTTPSConverter/1.1.6")
                 if (connection.responseCode !in 200..299) continue
                 val names = connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.map { it.trim().trimEnd('.').lowercase(Locale.US) }
@@ -443,11 +443,8 @@ class MainActivity : Activity() {
                     try {
                         for (name in names) {
                             if (cancelled.get() || Thread.currentThread().isInterrupted) break
-                            val valid = if (source == "h") {
-                                testHttpsProxy(proxy.host, proxy.port, name, user, pass, true)
-                            } else {
-                                testTlsSni(proxy.host, proxy.port, name)
-                            }
+                            // Both paths must prove TLS hostname validity AND a real proxy CONNECT.
+                            val valid = testHttpsProxy(proxy.host, proxy.port, name, user, pass, true)
                             if (valid) {
                                 synchronized(finalResults) {
                                     val value = "$source $name"
@@ -469,6 +466,33 @@ class MainActivity : Activity() {
                 })
             }
         })
+    }
+
+    // A standalone candidate is accepted only after a verified TLS handshake
+    // and a real HTTP response from that hostname on the user's current network.
+    private fun testDirectSniCandidate(domain: String): Long? {
+        var tls: SSLSocket? = null
+        return try {
+            val started = System.nanoTime()
+            tls = createTlsSocket(domain, 443, domain, verifyHostname = true)
+            tls.soTimeout = 4500
+            tls.startHandshake()
+            tls.outputStream.write((
+                "GET / HTTP/1.1\\r\\n" +
+                "Host: $domain\\r\\n" +
+                "User-Agent: OnlyHTTPSConverter/1.1.6\\r\\n" +
+                "Connection: close\\r\\n\\r\\n"
+            ).toByteArray(StandardCharsets.US_ASCII))
+            tls.outputStream.flush()
+            val statusLine = readHeader(tls).lineSequence().firstOrNull().orEmpty()
+            val code = Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+(\\\\d{3})(?:\\\\s|$)")
+                .find(statusLine)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (code != null && code in 200..399) (System.nanoTime() - started) / 1_000_000 else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { tls?.close() } catch (_: Exception) {}
+        }
     }
 
     private fun testTlsSni(host: String, port: Int, sni: String): Boolean {
@@ -680,25 +704,48 @@ class MainActivity : Activity() {
         if (stage != Stage.IDLE) return
         cancelled.set(false)
         synchronized(finalResults) { finalResults.clear() }
+        futures.clear()
         stage = Stage.FINDING_SNI
         stopButton.isEnabled = true
         scanButton.isEnabled = false
         sniButton.isEnabled = false
-        resultsView.text = "دریافت فهرست SNI ایران از اینترنت..."
+        resultsView.text = "دریافت دامنه‌های کاندید ایران و تست واقعی TLS/HTTPS..."
         futures.add(executor.submit {
-            val names = fetchIranSniCandidates()
-            runOnUiThread {
-                if (stage != Stage.FINDING_SNI) return@runOnUiThread
-                synchronized(finalResults) {
-                    finalResults.clear()
-                    names.forEach { name ->
-                        val value = "d $name"
-                        if (!finalResults.contains(value)) finalResults.add(value)
+            val candidates = fetchIranSniCandidates().take(400)
+            if (candidates.isEmpty() || cancelled.get()) {
+                runOnUiThread {
+                    if (stage == Stage.FINDING_SNI) {
+                        resultsView.text = "دریافت فهرست SNI ایران ناموفق بود؛ اینترنت را بررسی کن."
+                        finishSniStage()
                     }
                 }
-                resultsView.text = if (names.isEmpty()) "دریافت فهرست SNI ناموفق بود؛ اینترنت را بررسی کن." else "فهرست اینترنتی SNI ایران: ${names.size} دامنه"
-                refreshResultCards()
-                finishSniStage()
+                return@submit
+            }
+            val done = AtomicInteger(0)
+            val good = AtomicInteger(0)
+            candidates.forEach { domain ->
+                if (cancelled.get()) return@forEach
+                futures.add(executor.submit {
+                    try {
+                        val latency = if (!cancelled.get()) testDirectSniCandidate(domain) else null
+                        if (latency != null) {
+                            synchronized(finalResults) {
+                                val value = "d $domain"
+                                if (!finalResults.contains(value)) finalResults.add(value)
+                            }
+                            good.incrementAndGet()
+                        }
+                    } finally {
+                        val n = done.incrementAndGet()
+                        runOnUiThread {
+                            if (stage == Stage.FINDING_SNI) {
+                                resultsView.text = "تست واقعی SNI ایران: $n / ${candidates.size} | سالم: ${good.get()}"
+                                refreshResultCards()
+                                if (n == candidates.size) finishSniStage()
+                            }
+                        }
+                    }
+                })
             }
         })
     }
@@ -760,7 +807,7 @@ class MainActivity : Activity() {
             } else ""
             socket.getOutputStream().write(("GET http://cp.cloudflare.com/ HTTP/1.1\r\n" +
                 "Host: cp.cloudflare.com\r\n" + auth +
-                "User-Agent: OnlyHTTPSConverter/1.1.5\r\n" +
+                "User-Agent: OnlyHTTPSConverter/1.1.6\r\n" +
                 "Connection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             socket.getOutputStream().flush()
             val status = readHeader(socket).lineSequence().firstOrNull().orEmpty()
