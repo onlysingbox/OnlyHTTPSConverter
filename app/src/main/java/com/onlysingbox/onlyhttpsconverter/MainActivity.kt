@@ -40,9 +40,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); makeUi() }
 
     private fun makeUi() {
-        val page = LinearLayout(this).apply { orientation = 1; setPadding(d(14), d(14), d(14), d(14)); setBackgroundColor(Color.rgb(241,245,251)) }
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(14), d(14), d(14), d(14)); setBackgroundColor(Color.rgb(241,245,251)) }
         val outer = ScrollView(this).apply { isFillViewport = true }
-        val body = LinearLayout(this).apply { orientation = 1 }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(TextView(this).apply { text = "Only Proxy Checker"; textSize = 23f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,48,82)) }, lp())
         body.addView(TextView(this).apply { text = "تست واقعی HTTP، HTTPS و پشتیبانی SSL"; textSize = 13f; setTextColor(Color.rgb(82,98,122)); setPadding(0,d(4),0,d(12)) }, lp())
         input = EditText(this).apply {
@@ -62,13 +62,13 @@ class MainActivity : Activity() {
         body.addView(actions, lp().apply { bottomMargin=d(10) })
         status = TextView(this).apply { text="آماده بررسی"; textSize=12f; setTextColor(Color.rgb(36,55,82)); setPadding(d(11),d(10),d(11),d(10)); background=bg(Color.WHITE,Color.rgb(220,228,239)) }
         body.addView(status, lp().apply { bottomMargin=d(10) })
-        val card = LinearLayout(this).apply { orientation=1; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.WHITE,Color.rgb(207,218,234)) }
-        val header = LinearLayout(this).apply { orientation=0; gravity=Gravity.CENTER_VERTICAL }
+        val card = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.WHITE,Color.rgb(207,218,234)) }
+        val header = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
         cell(header,"IP",2.2f,true); cell(header,"Port",1f,true); cell(header,"Type",1.5f,true); cell(header,"Ping",1f,true); cell(header,"کپی",0.8f,true)
         card.addView(header,lp())
         card.addView(View(this).apply { setBackgroundColor(Color.rgb(221,229,240)) },LinearLayout.LayoutParams(-1,d(1)))
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled=true; overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS }
-        rows = LinearLayout(this).apply { orientation=1 }
+        rows = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         scroll.addView(rows,LinearLayout.LayoutParams(-1,-2))
         card.addView(scroll,LinearLayout.LayoutParams(-1,d(390)))
         body.addView(card,lp())
@@ -208,7 +208,7 @@ class MainActivity : Activity() {
         val list=found.values.sortedBy{it.ping}
         if(list.isEmpty()){rows.addView(TextView(this).apply{text="هنوز پروکسی سالمی پیدا نشده است";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(120,132,150));setPadding(d(8),d(24),d(8),d(24))},lp());return}
         list.forEachIndexed { i,r ->
-            val line=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(246,249,253))}
+            val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(246,249,253))}
             cell(line,r.host,2.2f,false);cell(line,r.port.toString(),1f,false);cell(line,r.type,1.5f,false);cell(line,r.ping.toString(),1f,false)
             line.addView(TextView(this).apply{
                 text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(37,99,235))
