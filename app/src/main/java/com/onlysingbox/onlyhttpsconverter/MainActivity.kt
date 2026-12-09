@@ -119,7 +119,7 @@ class MainActivity : Activity() {
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
         sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
-        body.addView(TextView(this).apply { text="SNI فقط برای سرورهای HTTPS و HTTP+SSL بررسی می‌شود؛ HTTP کاملاً نادیده گرفته می‌شود. برای هر IP حداکثر دو نتیجه برتر نمایش داده می‌شود." textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
+        body.addView(TextView(this).apply { text="SNI فقط برای سرورهای HTTPS و HTTP+SSL بررسی می‌شود؛ HTTP کاملاً نادیده گرفته می‌شود. برای هر IP حداکثر دو نتیجه برتر نمایش داده می‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
         outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
     }
@@ -334,7 +334,7 @@ class MainActivity : Activity() {
         var connection:HttpURLConnection?=null
         try {
             connection=URL("https://api.hackertarget.com/reverseiplookup/?q=$host").openConnection() as HttpURLConnection
-            connection.connectTimeout=4500; connection.readTimeout=4500; connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.2")
+            connection.connectTimeout=4500; connection.readTimeout=4500; connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.3")
             connection.inputStream.bufferedReader().useLines { lines ->
                 lines.take(40).forEach { line ->
                     val domain=line.trim().trimEnd('.').lowercase()
@@ -364,7 +364,7 @@ class MainActivity : Activity() {
             if(!connectTo(outer,"speed.cloudflare.com:443"))return null
             inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
             inner.soTimeout=7000; inner.startHandshake()
-            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.2\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.3\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             inner.getOutputStream().flush()
             val response=header(inner)
             if(!Regex("^HTTP/1\\.[01] 200(?:\\s|$)",RegexOption.MULTILINE).containsMatchIn(response))return null
@@ -398,7 +398,7 @@ class MainActivity : Activity() {
     private fun connect(s:Socket):Boolean = connectTo(s,"www.gstatic.com:443")
 
     private fun get204(s:Socket):Boolean {
-        s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.2\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+        s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.3\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
         s.getOutputStream().flush()
         return Regex("^HTTP/\\d(?:\\.\\d)?\\s+204(?:\\s|$)").containsMatchIn(header(s).lineSequence().firstOrNull().orEmpty())
     }
