@@ -132,7 +132,7 @@ class MainActivity : Activity() {
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
         sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
-        body.addView(TextView(this).apply { text="SNI فقط برای سرورهای HTTPS و HTTP+SSL بررسی می‌شود؛ HTTP کاملاً نادیده گرفته می‌شود. برای هر IP حداکثر دو نتیجه برتر نمایش داده می‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
+        body.addView(TextView(this).apply { text="SNIهای ایرانی در اولویت هستند؛ چند دامنه خارجی فقط جایگزین‌اند. هر نتیجه باید روی همان پروکسی تست واقعی را بگذراند. HTTP معمولی بررسی نمی‌شود؛ حداکثر دو SNI برتر برای هر IP نمایش داده می‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
         outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
     }
@@ -162,8 +162,11 @@ class MainActivity : Activity() {
             val job=pool.submit {
                 try {
                     if(!cancelled.get()) {
-                        val r=check(p)
-                        if(r!=null && !cancelled.get()) { found[p.host+":"+p.port]=r; count.incrementAndGet() }
+                        val results=checkAll(p)
+                        if(!cancelled.get()) results.forEach { r ->
+                            found[p.host+":"+p.port+":"+r.type]=r
+                            count.incrementAndGet()
+                        }
                     }
                 } finally {
                     val n=done.incrementAndGet()
@@ -214,19 +217,20 @@ class MainActivity : Activity() {
         return Pair(map.values.toList(),bad)
     }
 
-    private fun check(p:Proxy):ResultProxy? {
-        if (cancelled.get()) return null
+    private fun checkAll(p:Proxy):List<ResultProxy> {
+        if (cancelled.get()) return emptyList()
         val https = probePool.submit<Long?> { testTlsProxy(p,null) }
         val httpSsl = probePool.submit<Long?> { testConnectSsl(p) }
         val http = probePool.submit<Long?> { testPlain(p) }
+        val results=mutableListOf<ResultProxy>()
         try {
             val httpsPing = try { https.get(10, TimeUnit.SECONDS) } catch (_:Exception) { https.cancel(true); null }
-            if (httpsPing != null) return ResultProxy(p.host,p.port,"HTTPS",httpsPing)
+            if (httpsPing != null) results.add(ResultProxy(p.host,p.port,"HTTPS",httpsPing))
             val httpSslPing = try { httpSsl.get(10, TimeUnit.SECONDS) } catch (_:Exception) { httpSsl.cancel(true); null }
-            if (httpSslPing != null) return ResultProxy(p.host,p.port,"HTTP+SSL",httpSslPing)
+            if (httpSslPing != null) results.add(ResultProxy(p.host,p.port,"HTTP+SSL",httpSslPing))
             val httpPing = try { http.get(10, TimeUnit.SECONDS) } catch (_:Exception) { http.cancel(true); null }
-            if (httpPing != null) return ResultProxy(p.host,p.port,"HTTP",httpPing)
-            return null
+            if (httpPing != null) results.add(ResultProxy(p.host,p.port,"HTTP",httpPing))
+            return results
         } finally {
             if (cancelled.get()) { https.cancel(true); httpSsl.cancel(true); http.cancel(true) }
         }
@@ -290,25 +294,30 @@ class MainActivity : Activity() {
                     if(!cancelled.get()) {
                         val host=group.key
                         val candidates=discoverSniCandidates(host)
-                        val endpoints=linkedMapOf<Int,Pair<Proxy,Long>>()
+                        val endpointCache=mutableMapOf<String,Pair<Proxy,Long>?>()
                         group.value.forEach { base ->
                             if(!cancelled.get()) {
-                                if(base.type=="HTTPS") endpoints[base.port]=Pair(Proxy(host,base.port),base.ping)
-                                else findHttpsPort(base,candidates)?.let { endpoints[it.first.port]=it }
+                                val key=base.type+":"+base.port
+                                endpointCache[key]=if(base.type=="HTTPS") Pair(Proxy(host,base.port),base.ping)
+                                                   else findHttpsPort(base,candidates)
                             }
                         }
                         val tested=mutableListOf<SniResult>()
                         group.value.forEach { base ->
                             if(!cancelled.get()) {
-                                val endpointInfo = if(base.type=="HTTPS") Pair(Proxy(host,base.port),base.ping)
-                                                   else findHttpsPort(base,candidates)
+                                val endpointInfo=endpointCache[base.type+":"+base.port]
                                 if(endpointInfo!=null) {
                                     val endpoint=endpointInfo.first
-                                    candidates.forEach { domain ->
-                                        if(!cancelled.get()) {
-                                            val metric=testSni(endpoint,domain)
-                                            if(metric!=null) tested.add(SniResult(host,base.port,base.type,domain,if(base.type=="HTTP+SSL") endpoint.port else null,metric.first,metric.second))
+                                    val futures=candidates.map { domain ->
+                                        domain to probePool.submit<Pair<Long,Double>?> {
+                                            if(cancelled.get()) null else testSni(endpoint,domain)
                                         }
+                                    }
+                                    futures.forEach { (domain,future) ->
+                                        if(!cancelled.get()) {
+                                            val metric=try { future.get(12,TimeUnit.SECONDS) } catch(_:Exception) { future.cancel(true); null }
+                                            if(metric!=null) tested.add(SniResult(host,base.port,base.type,domain,if(base.type=="HTTP+SSL") endpoint.port else null,metric.first,metric.second))
+                                        } else future.cancel(true)
                                     }
                                 }
                             }
@@ -339,7 +348,7 @@ class MainActivity : Activity() {
             val p=Proxy(base.host,port)
             val withoutSni=testTlsProxy(p,null)
             if(withoutSni!=null)return Pair(p,withoutSni)
-            candidates.take(6).forEach { domain ->
+            candidates.take(24).forEach { domain ->
                 if(!cancelled.get()) {
                     val withSni=testTlsProxy(p,domain)
                     if(withSni!=null)return Pair(p,withSni)
@@ -350,28 +359,38 @@ class MainActivity : Activity() {
     }
 
     private fun discoverSniCandidates(host:String):List<String> {
+        // Prioritize Iranian hostnames. SNI is sent in the TLS ClientHello and need not resolve to the proxy IP.
+        val iranian=listOf(
+            "divar.ir","cafebazaar.ir","snapp.ir","balad.ir","neshan.org",
+            "digikala.com","aparat.com","rubika.ir","eitaa.com","gap.im",
+            "filimo.com","torob.com","zarinpal.com","sheypoor.com","varzesh3.com",
+            "zoomit.ir","irna.ir","isna.ir","tabnak.ir","khabaronline.ir",
+            "tamin.ir","shaparak.ir","enamad.ir","mci.ir","irancell.ir",
+            "tci.ir","bama.ir","jobinja.ir","time.ir","tebyan.net",
+            "blogfa.com","my.gov.ir","tax.gov.ir","medu.ir","sanjesh.org",
+            "post.ir","toplearn.com","splus.ir","bale.ai"
+        )
         val candidates=linkedSetOf<String>()
+        candidates.addAll(iranian)
         try {
-            val ptr=InetAddress.getByName(host).canonicalHostName
-            if(ptr.isNotBlank() && ptr!=host && !ptr.matches(Regex("\\d{1,3}(?:\\.\\d{1,3}){3}"))) candidates.add(ptr.trimEnd('.').lowercase())
+            val ptr=InetAddress.getByName(host).canonicalHostName.trimEnd(46.toChar()).lowercase()
+            if(ptr.isNotBlank() && ptr!=host.lowercase() && ptr.endsWith(".ir")) candidates.add(ptr)
         } catch(_:Exception){}
         var connection:HttpURLConnection?=null
         try {
             connection=URL("https://api.hackertarget.com/reverseiplookup/?q=$host").openConnection() as HttpURLConnection
-            connection.connectTimeout=4500; connection.readTimeout=4500; connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.3")
+            connection.connectTimeout=4500; connection.readTimeout=4500
+            connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.6")
             connection.inputStream.bufferedReader().useLines { lines ->
-                lines.take(40).forEach { line ->
-                    val domain=line.trim().trimEnd('.').lowercase()
-                    if(domain.matches(Regex("(?i)(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\\.[a-z]{2,}")) && !domain.contains("hackertarget")) candidates.add(domain)
+                lines.take(60).forEach { line ->
+                    val domain=line.trim().trimEnd(46.toChar()).lowercase()
+                    if(domain.matches(Regex("(?i)(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\\.[a-z]{2,}")) && domain.endsWith(".ir") && !domain.contains("hackertarget")) candidates.add(domain)
                 }
             }
         } catch(_:Exception){} finally {connection?.disconnect()}
-        val ip=try{InetAddress.getByName(host).hostAddress.substringBefore('%')}catch(_:Exception){host}
-        return candidates.filter { domain ->
-            if(cancelled.get())false else try {
-                InetAddress.getAllByName(domain).any{it.hostAddress.substringBefore('%')==ip}
-            } catch(_:Exception){false}
-        }.take(12)
+        // A few foreign fallbacks are tested only after the Iranian candidates.
+        candidates.addAll(listOf("www.google.com","www.cloudflare.com","www.microsoft.com","www.wikipedia.org"))
+        return candidates.toList()
     }
 
     private fun testSni(p:Proxy,domain:String):Pair<Long,Double>? {
