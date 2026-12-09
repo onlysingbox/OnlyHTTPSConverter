@@ -55,7 +55,7 @@ class MainActivity : Activity() {
         val actions = LinearLayout(this).apply { orientation = 0 }
         start = btn("شروع تست", Color.rgb(37,99,235)) { begin() }
         stop = btn("توقف", Color.rgb(220,65,75)) { halt() }.apply { isEnabled=false }
-        val clear = btn("پاک کردن", Color.rgb(71,85,105)) { if(running) halt(); input.text.clear(); found.clear(); drawRows(); status.text="آماده بررسی" }
+        val clear = btn("پاک کردن همه", Color.rgb(71,85,105)) { if(running) halt(); cancelled.set(true); input.text.clear(); found.clear(); drawRows(); status.text="ورودی و همه نتایج پاک شدند" }
         actions.addView(start, LinearLayout.LayoutParams(0,d(46),1f).apply { marginEnd=d(4) })
         actions.addView(stop, LinearLayout.LayoutParams(0,d(46),1f).apply { marginStart=d(4); marginEnd=d(4) })
         actions.addView(clear, LinearLayout.LayoutParams(0,d(46),1f).apply { marginStart=d(4) })
