@@ -563,32 +563,58 @@ class MainActivity : Activity() {
     // Accept plain IP:PORT as well as URL forms such as
     // http://1.2.3.4:8080 and https://1.2.3.4:8443.
     // Ignore optional URL paths, query strings, fragments, and copy/paste wrappers.
+    private fun normalizeProxyText(value: String): String {
+        return buildString(value.length) {
+            value.forEach { ch ->
+                when {
+                    Character.digit(ch, 10) in 0..9 -> append(Character.digit(ch, 10))
+                    ch == '：' -> append(':')
+                    ch == '．' || ch == '。' -> append('.')
+                    ch == '\u200B' || ch == '\u200C' || ch == '\u200D' ||
+                        ch == '\u2060' || ch == '\uFEFF' -> Unit
+                    else -> append(ch)
+                }
+            }
+        }
+    }
+
     private fun parseProxy(line: String): ProxyAddress? {
-        val cleaned = line.trim()
+        val cleaned = normalizeProxyText(line)
+            .trim()
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
             .substringBefore("|")
             .substringBefore(" (")
-            .removePrefix("\uFEFF")
             .trim()
             .trim('"', '\'', ',', ';')
         if (cleaned.isEmpty()) return null
 
-        val withoutScheme = cleaned.replaceFirst(
-            Regex("(?i)^(?:http|https)://"),
-            ""
-        )
-        val authority = withoutScheme
-            .substringBefore('#')
-            .substringBefore('?')
-            .substringBefore('/')
-            .trim()
-
-        val match = Regex("^([0-9]{1,3}(?:\\.[0-9]{1,3}){3}):([0-9]{1,5})$")
+        val withoutScheme = cleaned.replaceFirst(Regex("(?i)^(?:http|https)://"), "")
+        val authority = withoutScheme.substringBefore('#').substringBefore('?')
+            .substringBefore('/').trim()
+        val match = Regex("^([0-9]{1,3}(?:\\.[0-9]{1,3}){3})\\s*:\\s*([0-9]{1,5})$")
             .matchEntire(authority) ?: return null
         val host = match.groupValues[1]
         val port = match.groupValues[2].toIntOrNull() ?: return null
-
         if (!isIpv4(host) || port !in 1..65535) return null
         return ProxyAddress(host, port)
+    }
+
+    private fun parseProxyBatch(raw: String): Pair<List<ProxyAddress>, Int> {
+        val unique = linkedMapOf<String, ProxyAddress>()
+        var invalid = 0
+        raw.split('\\n').forEach { original ->
+            val line = normalizeProxyText(original).trim().trimEnd('\\r')
+            if (line.isBlank() || line.trim() in setOf("```", "```text", "```txt")) return@forEach
+            val proxy = parseProxy(line)
+            if (proxy == null) {
+                invalid++
+            } else {
+                unique["${proxy.host}:${proxy.port}"] = proxy
+            }
+        }
+        return unique.values.toList() to invalid
     }
 
     private fun isIpv4(value: String): Boolean {
@@ -659,10 +685,12 @@ class MainActivity : Activity() {
 
     private fun startProxyScan() {
         if (stage != Stage.IDLE) return
-        val lines = proxiesInput.text.toString().lines().map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        val proxies = lines.mapNotNull { parseProxy(it) }.distinctBy { "${it.host}:${it.port}" }
-        val invalidCount = lines.size - proxies.size
-        if (proxies.isEmpty()) { resultsView.text = "ورودی نامعتبر است؛ نمونه: http://1.2.3.4:8080"; return }
+        val (proxies, invalidCount) = parseProxyBatch(proxiesInput.text.toString())
+        if (proxies.isEmpty()) {
+            resultsView.text = "هیچ IP:PORT معتبری پیدا نشد. نمونه صحیح: 200.52.157.138:999\\nخطوط نامعتبر: $invalidCount"
+            return
+        }
+        resultsView.text = "ورودی‌ها خوانده شد: ${proxies.size} سرور یکتا | خطوط نامعتبر: $invalidCount\\nاکنون تست اتصال و URL انجام می‌شود."
         cancelled.set(false); futures.clear(); httpFindings.clear(); httpsFindings.clear(); httpSslFindings.clear(); finalResults.clear(); confirmed.clear()
         stage = Stage.SCANNING; scanButton.isEnabled = false; sniButton.isEnabled = false; stopButton.isEnabled = true
         val done = AtomicInteger(0); val found = AtomicInteger(0)
