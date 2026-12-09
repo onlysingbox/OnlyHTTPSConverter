@@ -478,10 +478,10 @@ class MainActivity : Activity() {
             tls.soTimeout = 4500
             tls.startHandshake()
             tls.outputStream.write((
-                "GET / HTTP/1.1\\r\\n" +
-                "Host: $domain\\r\\n" +
-                "User-Agent: OnlyHTTPSConverter/1.1.6\\r\\n" +
-                "Connection: close\\r\\n\\r\\n"
+                "GET / HTTP/1.1\r\n" +
+                "Host: $domain\r\n" +
+                "User-Agent: OnlyHTTPSConverter/1.1.6\r\n" +
+                "Connection: close\r\n\r\n"
             ).toByteArray(StandardCharsets.US_ASCII))
             tls.outputStream.flush()
             val statusLine = readHeader(tls).lineSequence().firstOrNull().orEmpty()
