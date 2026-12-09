@@ -109,7 +109,13 @@ class MainActivity : Activity() {
         body.addView(status, lp().apply { bottomMargin=d(9) })
 
         val outputCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(229,249,240),Color.rgb(104,190,145)) }
-        outputCard.addView(TextView(this).apply { text="نتایج تست"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,112,75)); setPadding(d(3),0,d(3),d(6)) },lp())
+        val outputTitle=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        outputTitle.addView(TextView(this).apply { text="نتایج تست"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,112,75)); setPadding(d(3),0,d(3),d(6)) },LinearLayout.LayoutParams(0,-2,1f))
+        outputTitle.addView(TextView(this).apply { text="کپی همه IP:PORT"; textSize=10f; typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.CENTER; setTextColor(Color.WHITE); setPadding(d(10),d(6),d(10),d(6)); background=bg(Color.rgb(34,139,94),Color.rgb(24,112,75)); setOnClickListener {
+            val all=found.values.sortedBy{it.ping}.joinToString("\n"){it.host+":"+it.port}
+            if(all.isBlank()) Toast.makeText(this@MainActivity,"هنوز خروجی‌ای برای کپی وجود ندارد",Toast.LENGTH_SHORT).show() else copyText(all)
+        } },LinearLayout.LayoutParams(-2,d(32)))
+        outputCard.addView(outputTitle,lp().apply{bottomMargin=d(5)})
         val header = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
         cell(header,"IP",2.0f,true); cell(header,"Port",1.0f,true); cell(header,"Type",1.5f,true); cell(header,"Ping",1.0f,true); cell(header,"کپی",0.8f,true)
         outputCard.addView(header,lp())
