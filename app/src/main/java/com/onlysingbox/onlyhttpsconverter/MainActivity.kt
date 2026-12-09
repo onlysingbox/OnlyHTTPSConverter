@@ -32,18 +32,20 @@ class MainActivity : Activity() {
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
-    private val sniFound = ConcurrentHashMap<String, ResultProxy>()
+    private val sniFound = ConcurrentHashMap<String, SniResult>()
     @Volatile private var running = false
     @Volatile private var sniRunning = false
     private lateinit var input: EditText
     private lateinit var status: TextView
     private lateinit var rows: LinearLayout
+    private lateinit var sniRows: LinearLayout
     private lateinit var start: Button
     private lateinit var stop: Button
     private lateinit var findSni: Button
 
     data class Proxy(val host: String, val port: Int)
     data class ResultProxy(val host: String, val port: Int, val type: String, val ping: Long, val sni: String? = null, val speed: Double = 0.0)
+    data class SniResult(val host:String,val port:Int,val type:String,val sni:String,val newPort:Int?,val ping:Long,val speed:Double)
 
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); makeUi() }
 
@@ -98,7 +100,7 @@ class MainActivity : Activity() {
         val outputCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(229,249,240),Color.rgb(104,190,145)) }
         outputCard.addView(TextView(this).apply { text="نتایج تست"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,112,75)); setPadding(d(3),0,d(3),d(6)) },lp())
         val header = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
-        cell(header,"IP",1.9f,true); cell(header,"Port",0.8f,true); cell(header,"Type / SNI",1.8f,true); cell(header,"Ping",0.8f,true); cell(header,"Speed",0.9f,true); cell(header,"کپی",0.7f,true)
+        cell(header,"IP",2.0f,true); cell(header,"Port",1.0f,true); cell(header,"Type",1.5f,true); cell(header,"Ping",1.0f,true); cell(header,"کپی",0.8f,true)
         outputCard.addView(header,lp())
         outputCard.addView(View(this).apply { setBackgroundColor(Color.rgb(194,225,208)) },LinearLayout.LayoutParams(-1,d(1)))
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled=true; overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS }
@@ -106,9 +108,18 @@ class MainActivity : Activity() {
         scroll.addView(rows,LinearLayout.LayoutParams(-1,-2))
         outputCard.addView(scroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(outputCard,lp())
-        findSni = btn("پیدا کردن SNI", Color.rgb(126,72,190)) { beginSniSearch() }
-        body.addView(findSni,lp().apply { topMargin=d(9); bottomMargin=d(5) })
-        body.addView(TextView(this).apply { text="SNI فقط برای HTTPS و پورت HTTPS تأییدشده بررسی می‌شود؛ برای HTTP هیچ SNIای جست‌وجو نمی‌شود. حداکثر دو SNI برتر برای هر IP نمایش داده می‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
+        findSni = btn("پیدا کردن SNI", Color.rgb(126,72,190)) { beginSniSearch() }.apply { isEnabled=false }
+        body.addView(findSni,lp().apply { topMargin=d(9); bottomMargin=d(7) })
+        val sniCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(243,235,255),Color.rgb(166,128,220)) }
+        sniCard.addView(TextView(this).apply { text="نتایج SNI"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(99,54,151)); setPadding(d(3),0,d(3),d(6)) },lp())
+        val sniHeader=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        cell(sniHeader,"IP",1.6f,true);cell(sniHeader,"Port",0.75f,true);cell(sniHeader,"Type",0.9f,true);cell(sniHeader,"SNI",1.7f,true);cell(sniHeader,"Port New",0.9f,true);cell(sniHeader,"کپی",0.7f,true)
+        sniCard.addView(sniHeader,lp());sniCard.addView(View(this).apply{setBackgroundColor(Color.rgb(218,199,241))},LinearLayout.LayoutParams(-1,d(1)))
+        val sniScroll=ScrollView(this).apply{isVerticalScrollBarEnabled=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
+        sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
+        sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
+        body.addView(sniCard,lp().apply{topMargin=d(8)})
+        body.addView(TextView(this).apply { text="SNI فقط برای سرورهای HTTPS و HTTP+SSL بررسی می‌شود؛ HTTP کاملاً نادیده گرفته می‌شود. برای هر IP حداکثر دو نتیجه برتر نمایش داده می‌شود." textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
         outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
     }
@@ -119,7 +130,7 @@ class MainActivity : Activity() {
         running=false; sniRunning=false
         if(::start.isInitialized)start.isEnabled=true
         if(::stop.isInitialized)stop.isEnabled=false
-        if(::findSni.isInitialized)findSni.isEnabled=true
+        if(::findSni.isInitialized)findSni.isEnabled=false
         input.text.clear(); found.clear(); sniFound.clear(); drawRows()
         status.text="ورودی و همه نتایج پاک شدند"
     }
@@ -160,13 +171,13 @@ class MainActivity : Activity() {
         if(!running && !sniRunning)return
         cancelled.set(true); running=false; sniRunning=false
         synchronized(jobs){jobs.forEach{it.cancel(true)};jobs.clear()}
-        start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=true
+        start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
         status.text="بررسی متوقف شد. نتایج تأییدشده حفظ شدند."
     }
 
     private fun finishScan() {
         if(!running)return
-        running=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=true
+        running=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
         status.text="پایان تست | سرور سالم: "+found.size+" | مرتب‌شده بر اساس کمترین زمان پاسخ"
         drawRows()
     }
@@ -231,7 +242,7 @@ class MainActivity : Activity() {
         var s:Socket?=null
         return try {
             val t=System.nanoTime(); s=Socket(); s.connect(InetSocketAddress(p.host,p.port),3500); s.soTimeout=5500
-            s.getOutputStream().write(("GET http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyProxyChecker/1.3.1\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+            s.getOutputStream().write(("GET http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyProxyChecker/1.3.2\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             s.getOutputStream().flush()
             val line=header(s).lineSequence().firstOrNull().orEmpty()
             if(Regex("^HTTP/\\d(?:\\.\\d)?\\s+(?:2\\d\\d|3\\d\\d)(?:\\s|$)").containsMatchIn(line))ms(t) else null
@@ -262,23 +273,23 @@ class MainActivity : Activity() {
                                 else findHttpsPort(base,candidates)?.let { endpoints[it.first.port]=it }
                             }
                         }
-                        val tested=mutableListOf<ResultProxy>()
-                        endpoints.values.forEach { endpointInfo ->
-                            val endpoint=endpointInfo.first
+                        val tested=mutableListOf<SniResult>()
+                        group.value.forEach { base ->
                             if(!cancelled.get()) {
-                                val isOriginalHttps=group.value.any{it.type=="HTTPS" && it.port==endpoint.port}
-                                if(!isOriginalHttps) {
-                                    found[host+":"+endpoint.port+":HTTPS"]=ResultProxy(host,endpoint.port,"HTTPS",endpointInfo.second)
-                                }
-                                candidates.forEach { domain ->
-                                    if(!cancelled.get()) {
-                                        val metric=testSni(endpoint,domain)
-                                        if(metric!=null) tested.add(ResultProxy(host,endpoint.port,"SNI",metric.first,domain,metric.second))
+                                val endpointInfo = if(base.type=="HTTPS") Pair(Proxy(host,base.port),base.ping)
+                                                   else findHttpsPort(base,candidates)
+                                if(endpointInfo!=null) {
+                                    val endpoint=endpointInfo.first
+                                    candidates.forEach { domain ->
+                                        if(!cancelled.get()) {
+                                            val metric=testSni(endpoint,domain)
+                                            if(metric!=null) tested.add(SniResult(host,base.port,base.type,domain,if(base.type=="HTTP+SSL") endpoint.port else null,metric.first,metric.second))
+                                        }
                                     }
                                 }
                             }
                         }
-                        tested.sortedWith(compareByDescending<ResultProxy>{it.speed}.thenBy{it.ping}).take(2).forEach { r ->
+                        tested.sortedWith(compareByDescending<SniResult>{it.speed}.thenBy{it.ping}).distinctBy{it.host+":"+it.port+":"+it.sni}.take(2).forEach { r ->
                             sniFound[r.host+":"+r.port+":"+r.sni]=r
                         }
                     }
@@ -323,7 +334,7 @@ class MainActivity : Activity() {
         var connection:HttpURLConnection?=null
         try {
             connection=URL("https://api.hackertarget.com/reverseiplookup/?q=$host").openConnection() as HttpURLConnection
-            connection.connectTimeout=4500; connection.readTimeout=4500; connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.1")
+            connection.connectTimeout=4500; connection.readTimeout=4500; connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.2")
             connection.inputStream.bufferedReader().useLines { lines ->
                 lines.take(40).forEach { line ->
                     val domain=line.trim().trimEnd('.').lowercase()
@@ -353,7 +364,7 @@ class MainActivity : Activity() {
             if(!connectTo(outer,"speed.cloudflare.com:443"))return null
             inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
             inner.soTimeout=7000; inner.startHandshake()
-            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.1\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.2\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             inner.getOutputStream().flush()
             val response=header(inner)
             if(!Regex("^HTTP/1\\.[01] 200(?:\\s|$)",RegexOption.MULTILINE).containsMatchIn(response))return null
@@ -380,14 +391,14 @@ class MainActivity : Activity() {
     private fun finishSni() {
         if(!sniRunning)return
         sniRunning=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=true
-        status.text="پایان جست‌وجوی SNI | تعداد SNI تأییدشده: "+sniFound.size+" | مرتب‌سازی بر اساس سرعت و پینگ"
+        status.text="پایان جست‌وجوی SNI | تعداد نتیجه تأییدشده: "+sniFound.size+" | مرتب‌سازی بر اساس سرعت و پینگ"
         drawRows()
     }
 
     private fun connect(s:Socket):Boolean = connectTo(s,"www.gstatic.com:443")
 
     private fun get204(s:Socket):Boolean {
-        s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.1\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+        s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.2\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
         s.getOutputStream().flush()
         return Regex("^HTTP/\\d(?:\\.\\d)?\\s+204(?:\\s|$)").containsMatchIn(header(s).lineSequence().firstOrNull().orEmpty())
     }
@@ -411,19 +422,31 @@ class MainActivity : Activity() {
     private fun drawRows() {
         if(!::rows.isInitialized)return
         rows.removeAllViews()
-        val list=(found.values+sniFound.values).sortedWith(compareBy<ResultProxy>{it.ping}.thenByDescending{it.speed})
-        if(list.isEmpty()){rows.addView(TextView(this).apply{text="هنوز پروکسی سالمی پیدا نشده است";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(100,125,112));setPadding(d(8),d(24),d(8),d(24))},lp());return}
+        val list=found.values.sortedWith(compareBy<ResultProxy>{it.ping})
+        if(list.isEmpty()) rows.addView(TextView(this).apply{text="هنوز پروکسی سالمی پیدا نشده است";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(100,125,112));setPadding(d(8),d(24),d(8),d(24))},lp())
         list.forEachIndexed { i,r ->
             val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(243,251,246))}
-            cell(line,r.host,1.9f,false);cell(line,r.port.toString(),0.8f,false)
-            val typeText=if(r.sni!=null) "SNI: "+r.sni else r.type
-            cell(line,typeText,1.8f,false);cell(line,r.ping.toString()+"ms",0.8f,false);cell(line,if(r.speed>0) r.speed.toInt().toString()+"K" else "-",0.9f,false)
-            line.addView(TextView(this).apply{
-                text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(37,99,235))
-                setOnClickListener{val cb=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager;val value=if(r.sni!=null)r.host+":"+r.port+"  SNI: "+r.sni else r.host+":"+r.port;cb.setPrimaryClip(ClipData.newPlainText("proxy",value));Toast.makeText(this@MainActivity,"نتیجه کپی شد",Toast.LENGTH_SHORT).show()}
-            },LinearLayout.LayoutParams(0,d(34),0.7f))
+            cell(line,r.host,2.0f,false);cell(line,r.port.toString(),1.0f,false);cell(line,r.type,1.5f,false);cell(line,r.ping.toString()+"ms",1.0f,false)
+            line.addView(TextView(this).apply{text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(37,99,235));setOnClickListener{copyText(r.host+":"+r.port)}},LinearLayout.LayoutParams(0,d(34),0.8f))
             rows.addView(line,lp());rows.addView(View(this).apply{setBackgroundColor(Color.rgb(216,237,224))},LinearLayout.LayoutParams(-1,d(1)))
         }
+        if(::sniRows.isInitialized) {
+            sniRows.removeAllViews()
+            val sList=sniFound.values.sortedWith(compareByDescending<SniResult>{it.speed}.thenBy{it.ping})
+            if(sList.isEmpty()) sniRows.addView(TextView(this).apply{text="هنوز SNI تأییدشده‌ای پیدا نشده است";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(112,91,137));setPadding(d(8),d(24),d(8),d(24))},lp())
+            sList.forEachIndexed { i,r ->
+                val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(250,247,255))}
+                cell(line,r.host,1.6f,false);cell(line,r.port.toString(),0.75f,false);cell(line,r.type,0.9f,false);cell(line,r.sni,1.7f,false);cell(line,r.newPort?.toString() ?: "-",0.9f,false)
+                line.addView(TextView(this).apply{text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(112,64,170));setOnClickListener{copyText(r.host+":"+r.port+"  SNI: "+r.sni+(r.newPort?.let{"  Port New: $it"} ?: ""))}},LinearLayout.LayoutParams(0,d(34),0.7f))
+                sniRows.addView(line,lp());sniRows.addView(View(this).apply{setBackgroundColor(Color.rgb(228,216,241))},LinearLayout.LayoutParams(-1,d(1)))
+            }
+        }
+    }
+
+    private fun copyText(value:String) {
+        val cb=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText("proxy",value))
+        Toast.makeText(this,"نتیجه کپی شد",Toast.LENGTH_SHORT).show()
     }
 
     private fun cell(parent:LinearLayout,value:String,weight:Float,head:Boolean){
