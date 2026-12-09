@@ -443,8 +443,12 @@ class MainActivity : Activity() {
                     try {
                         for (name in names) {
                             if (cancelled.get() || Thread.currentThread().isInterrupted) break
-                            // Both paths must prove TLS hostname validity AND a real proxy CONNECT.
-                            val valid = testHttpsProxy(proxy.host, proxy.port, name, user, pass, true)
+                            // HTTPS requires CONNECT; HTTP+SSL validates the TLS SNI certificate.
+                            val valid = if (source == "h") {
+                                testHttpsProxy(proxy.host, proxy.port, name, user, pass, true)
+                            } else {
+                                testTlsSni(proxy.host, proxy.port, name)
+                            }
                             if (valid) {
                                 synchronized(finalResults) {
                                     val value = "$source $name"
