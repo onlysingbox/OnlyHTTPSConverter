@@ -226,38 +226,22 @@ class MainActivity : Activity() {
     }
 
     private fun checkAll(p:Proxy):List<ResultProxy> {
-        if(cancelled.get()) return emptyList()
-
-        // Run all three protocol checks independently and collect whichever finishes first.
-        // No protocol is used as a gate for the other two.
-        val completion=ExecutorCompletionService<Pair<String,Long?>>(probePool)
-        val futures=mutableListOf<Future<Pair<String,Long?>>>()
-        futures.add(completion.submit(Callable { "HTTP" to testPlain(p) }))
-        futures.add(completion.submit(Callable { "HTTPS" to testTlsProxy(p,null) }))
-        futures.add(completion.submit(Callable { "HTTP+SSL" to testConnectSsl(p) }))
-
+        if (cancelled.get()) return emptyList()
+        val https = probePool.submit<Long?> { testTlsProxy(p,null) }
+        val httpSsl = probePool.submit<Long?> { testConnectSsl(p) }
+        val http = probePool.submit<Long?> { testPlain(p) }
         val results=mutableListOf<ResultProxy>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12)
-        var received=0
         try {
-            while(received<futures.size && !cancelled.get()) {
-                val remaining=deadline-System.nanoTime()
-                if(remaining<=0L) break
-                val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
-                received++
-                try {
-                    val (type,ping)=completed.get()
-                    if(ping!=null) results.add(ResultProxy(p.host,p.port,type,ping))
-                } catch(_:Exception) {
-                    // A failure in one protocol must not discard the other protocol results.
-                }
-            }
-        } catch(_:InterruptedException) {
-            Thread.currentThread().interrupt()
+            val httpsPing = try { https.get(10, TimeUnit.SECONDS) } catch (_:Exception) { https.cancel(true); null }
+            if (httpsPing != null) results.add(ResultProxy(p.host,p.port,"HTTPS",httpsPing))
+            val httpSslPing = try { httpSsl.get(10, TimeUnit.SECONDS) } catch (_:Exception) { httpSsl.cancel(true); null }
+            if (httpSslPing != null) results.add(ResultProxy(p.host,p.port,"HTTP+SSL",httpSslPing))
+            val httpPing = try { http.get(10, TimeUnit.SECONDS) } catch (_:Exception) { http.cancel(true); null }
+            if (httpPing != null) results.add(ResultProxy(p.host,p.port,"HTTP",httpPing))
+            return results
         } finally {
-            if(cancelled.get() || received<futures.size) futures.forEach { if(!it.isDone) it.cancel(true) }
+            if (cancelled.get()) { https.cancel(true); httpSsl.cancel(true); http.cancel(true) }
         }
-        return results
     }
 
     private fun testTlsProxy(p:Proxy,sni:String?):Long? {
