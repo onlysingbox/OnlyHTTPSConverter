@@ -21,6 +21,8 @@ import java.net.Socket
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -293,52 +295,53 @@ class MainActivity : Activity() {
         cancelled.set(false); sniFound.clear(); sniRunning=true; findSni.isEnabled=false; start.isEnabled=false; stop.isEnabled=true
         val groups=targets.groupBy{it.host}.entries.toList()
         val done=AtomicInteger(0); val total=groups.size
-        status.text="جست‌وجوی دامنه‌های مرتبط و آزمایش SNI برای "+total+" IP..."
+        status.text="جست‌وجوی سریع SNI برای "+total+" IP..."
         groups.forEach { group ->
             val job=pool.submit {
                 try {
                     if(!cancelled.get()) {
                         val host=group.key
                         val candidates=discoverSniCandidates(host)
-                        val endpointCache=mutableMapOf<String,Pair<Proxy,Long>?>()
-                        group.value.forEach { base ->
-                            if(!cancelled.get()) {
-                                val key=base.type+":"+base.port
-                                endpointCache[key]=if(base.type=="HTTPS") Pair(Proxy(host,base.port),base.ping)
-                                                   else findHttpsPort(base,candidates)
-                            }
-                        }
                         val tested=mutableListOf<SniResult>()
                         group.value.forEach { base ->
                             if(!cancelled.get()) {
-                                val endpointInfo=endpointCache[base.type+":"+base.port]
-                                if(endpointInfo!=null) {
-                                    val endpoint=endpointInfo.first
-                                    val futures=candidates.map { domain ->
-                                        domain to probePool.submit<Pair<Long,Double>?> {
-                                            if(cancelled.get()) null else testSni(endpoint,domain)
+                                val endpoint=Proxy(host,base.port)
+                                val direct=if(base.type=="HTTP+SSL") {
+                                    testCandidateBatch(candidates) { domain -> testSniHttpSsl(endpoint,domain) }
+                                } else {
+                                    testCandidateBatch(candidates) { domain -> testSni(endpoint,domain) }
+                                }
+                                direct.forEach { item ->
+                                    tested.add(SniResult(host,base.port,base.type,item.first,null,item.second.first,item.second.second))
+                                }
+
+                                // HTTP+SSL is a plain HTTP proxy carrying CONNECT+TLS to the destination.
+                                // Search a separate TLS-wrapped proxy port as an optional extra, without
+                                // making successful SNI detection depend on finding that extra port.
+                                if(base.type=="HTTP+SSL" && !cancelled.get()) {
+                                    val tlsEndpoint=findHttpsPort(base,candidates.take(6))
+                                    if(tlsEndpoint!=null && !cancelled.get()) {
+                                        val viaTls=testCandidateBatch(candidates.take(14)) { domain -> testSni(tlsEndpoint.first,domain) }
+                                        viaTls.forEach { item ->
+                                            tested.add(SniResult(host,base.port,base.type,item.first,tlsEndpoint.first.port,item.second.first,item.second.second))
                                         }
-                                    }
-                                    futures.forEach { (domain,future) ->
-                                        if(!cancelled.get()) {
-                                            val metric=try { future.get(12,TimeUnit.SECONDS) } catch(_:Exception) { future.cancel(true); null }
-                                            if(metric!=null) tested.add(SniResult(host,base.port,base.type,domain,if(base.type=="HTTP+SSL") endpoint.port else null,metric.first,metric.second))
-                                        } else future.cancel(true)
                                     }
                                 }
                             }
                         }
-                        tested.sortedWith(compareByDescending<SniResult>{it.speed}.thenBy{it.ping}).distinctBy{it.host+":"+it.port+":"+it.sni}.take(2).forEach { r ->
-                            sniFound[r.host+":"+r.port+":"+r.sni]=r
-                        }
+                        tested.sortedWith(compareByDescending<SniResult>{it.speed}.thenBy{it.ping})
+                            .distinctBy{it.host+":"+it.port+":"+it.sni}
+                            .take(2).forEach { r -> sniFound[r.host+":"+r.port+":"+r.sni]=r }
                     }
+                } catch (_:Exception) {
+                    // One problematic proxy must never prevent the remaining IPs from completing.
                 } finally {
                     val n=done.incrementAndGet()
                     runOnUiThread {
                         if(sniRunning) {
                             drawRows()
-                            status.text="بررسی SNI: $n / $total IP | SNI تأییدشده: "+sniFound.size
-                            if(n==total) finishSni()
+                            status.text="بررسی SNI: " + n + " / " + total + " IP | SNI تأییدشده: " + sniFound.size
+                            if(n>=total) finishSni()
                         }
                     }
                 }
@@ -347,88 +350,117 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun testCandidateBatch(
+        candidates:List<String>,
+        tester:(String)->Pair<Long,Double>?
+    ):List<Pair<String,Pair<Long,Double>>> {
+        if(candidates.isEmpty() || cancelled.get()) return emptyList()
+        val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
+        val futures=mutableListOf<Future<Pair<String,Pair<Long,Double>?>>>()
+        candidates.distinct().forEach { domain ->
+            futures.add(completion.submit(Callable {
+                domain to if(cancelled.get()) null else tester(domain)
+            }))
+        }
+        val results=mutableListOf<Pair<String,Pair<Long,Double>>>()
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9)
+        var received=0
+        try {
+            while(received<futures.size && !cancelled.get()) {
+                val remaining=deadline-System.nanoTime()
+                if(remaining<=0L) break
+                val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
+                received++
+                try {
+                    val result=completed.get()
+                    if(result.second!=null) results.add(result.first to result.second!!)
+                } catch(_:Exception) {}
+            }
+        } catch(_:InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            futures.forEach { if(!it.isDone) it.cancel(true) }
+        }
+        return results.sortedWith(compareByDescending<Pair<String,Pair<Long,Double>>>{it.second.second}.thenBy{it.second.first}).take(2)
+    }
+
     private fun findHttpsPort(base:ResultProxy,candidates:List<String>):Pair<Proxy,Long>? {
-        val ports=listOf(443,8443,2053,2083,2087,2096,9443,10443).filter{it!=base.port}
+        val ports=listOf(443,8443,2053,2083).filter{it!=base.port}
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8)
         for(port in ports) {
-            if(cancelled.get())return null
+            if(cancelled.get() || System.nanoTime()>=deadline)return null
             val p=Proxy(base.host,port)
-            val withoutSni=testTlsProxy(p,null)
-            if(withoutSni!=null)return Pair(p,withoutSni)
-            candidates.take(24).forEach { domain ->
-                if(!cancelled.get()) {
-                    val withSni=testTlsProxy(p,domain)
-                    if(withSni!=null)return Pair(p,withSni)
-                }
+            val plainSni=testTlsProxy(p,null)
+            if(plainSni!=null)return Pair(p,plainSni)
+            for(domain in candidates.take(5)) {
+                if(cancelled.get() || System.nanoTime()>=deadline)return null
+                val withSni=testTlsProxy(p,domain)
+                if(withSni!=null)return Pair(p,withSni)
             }
         }
         return null
     }
 
     private fun discoverSniCandidates(host:String):List<String> {
-        // Prioritize Iranian hostnames. SNI is sent in the TLS ClientHello and need not resolve to the proxy IP.
+        // Iranian SNI candidates first. Avoid slow external reverse-IP lookups so every scan has a firm time limit.
         val iranian=listOf(
             "divar.ir","cafebazaar.ir","snapp.ir","balad.ir","neshan.org",
             "digikala.com","aparat.com","rubika.ir","eitaa.com","gap.im",
             "filimo.com","torob.com","zarinpal.com","sheypoor.com","varzesh3.com",
             "zoomit.ir","irna.ir","isna.ir","tabnak.ir","khabaronline.ir",
             "tamin.ir","shaparak.ir","enamad.ir","mci.ir","irancell.ir",
-            "tci.ir","bama.ir","jobinja.ir","time.ir","tebyan.net",
-            "blogfa.com","my.gov.ir","tax.gov.ir","medu.ir","sanjesh.org",
-            "post.ir","toplearn.com","splus.ir","bale.ai"
+            "tci.ir","bama.com","jobinja.ir","tebyan.net","my.gov.ir"
         )
-        val candidates=linkedSetOf<String>()
-        candidates.addAll(iranian)
-        try {
-            val ptr=InetAddress.getByName(host).canonicalHostName.trimEnd(46.toChar()).lowercase()
-            if(ptr.isNotBlank() && ptr!=host.lowercase() && ptr.endsWith(".ir")) candidates.add(ptr)
-        } catch(_:Exception){}
-        var connection:HttpURLConnection?=null
-        try {
-            connection=URL("https://api.hackertarget.com/reverseiplookup/?q=$host").openConnection() as HttpURLConnection
-            connection.connectTimeout=4500; connection.readTimeout=4500
-            connection.setRequestProperty("User-Agent","OnlyHTTPSConverter/1.3.6")
-            connection.inputStream.bufferedReader().useLines { lines ->
-                lines.take(60).forEach { line ->
-                    val domain=line.trim().trimEnd(46.toChar()).lowercase()
-                    if(domain.matches(Regex("(?i)(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\\.[a-z]{2,}")) && domain.endsWith(".ir") && !domain.contains("hackertarget")) candidates.add(domain)
-                }
-            }
-        } catch(_:Exception){} finally {connection?.disconnect()}
-        // A few foreign fallbacks are tested only after the Iranian candidates.
-        candidates.addAll(listOf("www.google.com","www.cloudflare.com","www.microsoft.com","www.wikipedia.org"))
-        return candidates.toList()
+        return (iranian + listOf("www.google.com","www.cloudflare.com","www.microsoft.com")).distinct()
     }
 
     private fun testSni(p:Proxy,domain:String):Pair<Long,Double>? {
         var outer:SSLSocket?=null; var inner:SSLSocket?=null
         return try {
             val started=System.nanoTime()
-            val raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),4000); raw.soTimeout=7000
+            val raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),2500); raw.soTimeout=4500
             outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-            outer.soTimeout=7000
+            outer.soTimeout=4500
             val params=outer.sslParameters
             params.serverNames=listOf(SNIHostName(domain))
             outer.sslParameters=params
             outer.startHandshake()
-            if(!connectTo(outer,"speed.cloudflare.com:443"))return null
-            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
-            inner.soTimeout=7000; inner.startHandshake()
-            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.3\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            if(!connectTo(outer,"www.gstatic.com:443"))return null
+            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"www.gstatic.com",443,true) as SSLSocket
+            inner.soTimeout=4500; inner.startHandshake()
+            inner.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.9\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             inner.getOutputStream().flush()
             val response=header(inner)
-            if(!Regex("^HTTP/1\\.[01] 200(?:\\s|$)",RegexOption.MULTILINE).containsMatchIn(response))return null
-            val ping=((System.nanoTime()-started)/1_000_000).coerceAtLeast(1)
-            val bodyStart=System.nanoTime(); val buffer=ByteArray(8192); var total=0
-            while(total<65536 && !cancelled.get()) {
-                val n=inner.inputStream.read(buffer,0,minOf(buffer.size,65536-total))
-                if(n<0)break
-                total+=n
-            }
-            if(total<4096)return null
-            val seconds=((System.nanoTime()-bodyStart).coerceAtLeast(1))/1_000_000_000.0
-            val kbps=(total*8.0/seconds)/1000.0
-            Pair(ping,kbps)
+            if(!Regex("^HTTP/\\d(?:\\.\\d)?\\s+204(?:\\s|$)").containsMatchIn(response.lineSequence().firstOrNull().orEmpty()))return null
+            val elapsed=((System.nanoTime()-started)/1_000_000).coerceAtLeast(1)
+            Pair(elapsed,1000.0/elapsed.toDouble())
         } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{outer?.close()}catch(_:Exception){}}
+    }
+
+    private fun testSniHttpSsl(p:Proxy,domain:String):Pair<Long,Double>? {
+        var raw:Socket?=null; var tls:SSLSocket?=null
+        return try {
+            val started=System.nanoTime()
+            raw=Socket()
+            raw.connect(InetSocketAddress(p.host,p.port),2500)
+            raw.soTimeout=4500
+            if(!connectTo(raw,domain+":443"))return null
+            // For HTTP+SSL the SNI belongs to the TLS connection inside the CONNECT tunnel,
+            // not to an outer TLS layer around the proxy itself.
+            tls=looseFactory().createSocket(raw,domain,443,true) as SSLSocket
+            tls.soTimeout=4500
+            val params=tls.sslParameters
+            params.serverNames=listOf(SNIHostName(domain))
+            tls.sslParameters=params
+            tls.startHandshake()
+            tls.getOutputStream().write(("GET / HTTP/1.1\r\nHost: "+domain+"\r\nUser-Agent: OnlyHTTPSConverter/1.3.9\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+            tls.getOutputStream().flush()
+            val response=header(tls)
+            val line=response.lineSequence().firstOrNull().orEmpty()
+            if(!Regex("^HTTP/\\d(?:\\.\\d)?\\s+(?:2\\d\\d|3\\d\\d)(?:\\s|$)").containsMatchIn(line))return null
+            val elapsed=((System.nanoTime()-started)/1_000_000).coerceAtLeast(1)
+            Pair(elapsed,1000.0/elapsed.toDouble())
+        } catch(_:Exception){null} finally {try{tls?.close()}catch(_:Exception){};try{raw?.close()}catch(_:Exception){}}
     }
 
     private fun connectTo(s:Socket,destination:String):Boolean {
