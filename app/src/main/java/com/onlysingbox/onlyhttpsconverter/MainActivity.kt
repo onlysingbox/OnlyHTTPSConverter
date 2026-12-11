@@ -302,25 +302,35 @@ class MainActivity : Activity() {
                     if(!cancelled.get()) {
                         val host=group.key
                         val candidates=discoverSniCandidates(host)
-                        val tested=mutableListOf<SniResult>()
-                        group.value.forEach { base ->
+                        // Treat each detected service (IP + port + type) independently.
+                        // This prevents HTTPS results from consuming the HTTP+SSL SNI quota.
+                        group.value.distinctBy { it.port.toString()+":"+it.type }.forEach { base ->
                             if(!cancelled.get()) {
+                                val perServer = mutableListOf<SniResult>()
                                 if(base.type=="HTTPS") {
-                                    // HTTPS remains on its original, already-verified port. Never scan a replacement port for HTTPS.
-                                    val endpoint=Proxy(host,base.port)
-                                    testCandidateBatch(candidates) { domain -> testSni(endpoint,domain) }
+                                    // HTTPS: only the original HTTPS proxy port is valid.
+                                    testCandidateBatch(candidates) { domain -> testSni(Proxy(host,base.port),domain) }
                                         .forEach { item ->
-                                            tested.add(SniResult(host,base.port,"HTTPS",item.first,null,item.second.first,item.second.second))
+                                            perServer.add(SniResult(host,base.port,"HTTPS",item.first,null,item.second.first,item.second.second))
                                         }
                                 } else if(base.type=="HTTP+SSL") {
-                                    // Only HTTP+SSL gets alternate TLS-proxy-port discovery.
-                                    tested.addAll(findSniOnAlternateTlsPort(base,candidates))
+                                    // HTTP+SSL: first test SNI through the actual HTTP CONNECT proxy port.
+                                    testCandidateBatch(candidates) { domain -> testHttpConnectSni(base,domain) }
+                                        .forEach { item ->
+                                            perServer.add(SniResult(host,base.port,"HTTP+SSL",item.first,null,item.second.first,item.second.second))
+                                        }
+                                    // Also look for a separately working TLS-proxy port, if one exists.
+                                    perServer.addAll(findSniOnAlternateTlsPort(base,candidates))
                                 }
+                                perServer.sortedWith(compareByDescending<SniResult>{it.speed}.thenBy{it.ping})
+                                    .distinctBy{it.sni+":"+it.newPort}
+                                    .take(2)
+                                    .forEach { r ->
+                                        val key=r.host+":"+r.port+":"+r.type+":"+r.sni+":"+r.newPort
+                                        sniFound[key]=r
+                                    }
                             }
                         }
-                        tested.sortedWith(compareByDescending<SniResult>{it.speed}.thenBy{it.ping})
-                            .distinctBy{it.host+":"+it.port+":"+it.sni+":"+it.newPort}
-                            .take(2).forEach { r -> sniFound[r.host+":"+r.port+":"+r.sni+":"+r.newPort]=r }
                     }
                 } catch (_:Exception) {
                     // A failed or timed-out proxy must not block the remaining IPs.
@@ -352,10 +362,10 @@ class MainActivity : Activity() {
             }))
         }
         val results=mutableListOf<Pair<String,Pair<Long,Double>>>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9)
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(22)
         var received=0
         try {
-            while(received<futures.size && !cancelled.get()) {
+            while(received<futures.size && results.size<2 && !cancelled.get()) {
                 val remaining=deadline-System.nanoTime()
                 if(remaining<=0L) break
                 val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
@@ -390,7 +400,7 @@ class MainActivity : Activity() {
             }
         }
         val foundResults=mutableListOf<SniResult>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(14)
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(30)
         var received=0
         try {
             while(received<futures.size && !cancelled.get()) {
@@ -423,6 +433,29 @@ class MainActivity : Activity() {
             "tci.ir","bama.com","jobinja.ir","tebyan.net","my.gov.ir"
         )
         return (iranian + listOf("www.google.com","www.cloudflare.com","www.microsoft.com")).distinct()
+    }
+
+    // Test an SNI through a plain HTTP proxy using CONNECT, which is the
+    // correct path for entries classified as HTTP+SSL (not TLS-to-proxy).
+    private fun testHttpConnectSni(base:ResultProxy,domain:String):Pair<Long,Double>? {
+        var raw:Socket?=null
+        var tls:SSLSocket?=null
+        return try {
+            val started=System.nanoTime()
+            raw=Socket()
+            raw.connect(InetSocketAddress(base.host,base.port),3000)
+            raw.soTimeout=5000
+            if(!connectTo(raw,"$domain:443")) return null
+            tls=(SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(raw,domain,443,true) as SSLSocket
+            tls.soTimeout=5000
+            val params=tls.sslParameters
+            params.serverNames=listOf(SNIHostName(domain))
+            tls.sslParameters=params
+            tls.startHandshake()
+            Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),1.0)
+        } catch(_:Exception) { null }
+        finally { try{tls?.close()}catch(_:Exception){}; try{raw?.close()}catch(_:Exception){} }
     }
 
     private fun testSni(p:Proxy,domain:String):Pair<Long,Double>? {
@@ -467,15 +500,9 @@ class MainActivity : Activity() {
         if(!sniRunning)return
         sniRunning=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=true
         // Remove extreme slow outliers relative to the median measured download speed.
-        val speeds=sniFound.values.map { it.speed }.sorted()
-        if(speeds.size>=5) {
-            val median=if(speeds.size%2==0) (speeds[speeds.size/2-1]+speeds[speeds.size/2])/2.0 else speeds[speeds.size/2]
-            val minimumSpeed=median*0.50
-            sniFound.values.filter { it.speed<minimumSpeed }.forEach { slow ->
-                sniFound.remove(slow.host+":"+slow.port+":"+slow.sni)
-            }
-        }
-        status.text="پایان جست‌وجوی SNI | نتایج کند حذف شدند | تعداد نهایی: "+sniFound.size
+        // Keep every SNI that passed the real connection and TLS checks.
+        // Slow-but-working SNI entries must not disappear after the scan.
+        status.text="پایان جست‌وجوی SNI | همه نتایج تأییدشده حفظ شدند | تعداد نهایی: "+sniFound.size
         drawRows()
     }
 
