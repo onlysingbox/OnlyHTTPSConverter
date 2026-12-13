@@ -293,17 +293,17 @@ class MainActivity : Activity() {
             s=Socket()
             s.connect(InetSocketAddress(p.host,p.port),5000)
             s.soTimeout=5000
-            val request="GET http://www.gstatic.com/generate_204 HTTP/1.1\\r\\n"+
-                "Host: www.gstatic.com\\r\\n"+
-                "User-Agent: Go-http-client/1.1\\r\\n"+
-                "Accept-Encoding: gzip\\r\\n"+
-                "Accept: */*\\r\\n"+
-                "Connection: close\\r\\n\\r\\n"
+            val request="GET http://www.gstatic.com/generate_204 HTTP/1.1\r\n"+
+                "Host: www.gstatic.com\r\n"+
+                "User-Agent: Go-http-client/1.1\r\n"+
+                "Accept-Encoding: gzip\r\n"+
+                "Accept: */*\r\n"+
+                "Connection: close\r\n\r\n"
             s.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
             s.getOutputStream().flush()
             val response=header(s)
             val first=response.lineSequence().firstOrNull().orEmpty()
-            if(Regex("^HTTP/1\\\\.[01] [1-5][0-9][0-9](?: .*|)$").matches(first)) ms(started) else null
+            if(Regex("^HTTP/1\\.[01] [1-5][0-9][0-9](?: .*|)$").matches(first)) ms(started) else null
         } catch(_:Exception){null}
         finally {try{s?.close()}catch(_:Exception){}}
     }
@@ -320,17 +320,17 @@ class MainActivity : Activity() {
             params.endpointIdentificationAlgorithm="HTTPS"
             tls.sslParameters=params
             tls.startHandshake()
-            val request="GET /generate_204 HTTP/1.1\\r\\n"+
-                "Host: www.gstatic.com\\r\\n"+
-                "User-Agent: Go-http-client/1.1\\r\\n"+
-                "Accept-Encoding: gzip\\r\\n"+
-                "Accept: */*\\r\\n"+
-                "Connection: close\\r\\n\\r\\n"
+            val request="GET /generate_204 HTTP/1.1\r\n"+
+                "Host: www.gstatic.com\r\n"+
+                "User-Agent: Go-http-client/1.1\r\n"+
+                "Accept-Encoding: gzip\r\n"+
+                "Accept: */*\r\n"+
+                "Connection: close\r\n\r\n"
             tls.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
             tls.getOutputStream().flush()
             val response=header(tls)
             val first=response.lineSequence().firstOrNull().orEmpty()
-            if(!Regex("^HTTP/1\\\\.[01] [1-5][0-9][0-9](?: .*|)$").matches(first)) {
+            if(!Regex("^HTTP/1\\.[01] [1-5][0-9][0-9](?: .*|)$").matches(first)) {
                 tls.close()
                 return null
             }
