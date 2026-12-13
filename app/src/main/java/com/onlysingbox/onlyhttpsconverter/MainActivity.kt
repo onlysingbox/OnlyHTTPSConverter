@@ -57,11 +57,17 @@ class MainActivity : Activity() {
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(14), d(14), d(14), d(14)); setBackgroundColor(Color.rgb(239,244,250)) }
         val outer = ScrollView(this).apply { isFillViewport = true }
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(TextView(this).apply { text = "Only Proxy Checker"; textSize = 23f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,48,82)) }, lp())
-        body.addView(TextView(this).apply { text = "تست واقعی HTTP، HTTPS و شناسایی SNI"; textSize = 13f; setTextColor(Color.rgb(82,98,122)); setPadding(0,d(4),0,d(10)) }, lp())
+        body.addView(TextView(this).apply {
+            text = "Only Proxy Checker"
+            textSize = 23f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(25,48,82))
+            setPadding(0,d(2),0,d(14))
+        }, lp())
 
         val inputCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(9),d(8),d(9),d(9)); background = bg(Color.rgb(226,240,255),Color.rgb(104,165,225)) }
-        inputCard.addView(TextView(this).apply { text="ورودی سرورها"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(30,83,139)); setPadding(d(3),0,d(3),d(6)) },lp())
+        inputCard.addView(TextView(this).apply { text="ورودی HTTP, HTTPS"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(30,83,139)); setPadding(d(3),0,d(3),d(6)) },lp())
         input = EditText(this).apply {
             hint = "هر خط یک پروکسی\nIP:PORT یا http://IP:PORT یا https://IP:PORT"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
