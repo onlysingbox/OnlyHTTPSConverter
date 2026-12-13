@@ -292,15 +292,15 @@ class MainActivity : Activity() {
             s=Socket()
             s.connect(InetSocketAddress(p.host,p.port),4000)
             s.soTimeout=6000
-            val request="GET http://www.gstatic.com/generate_204 HTTP/1.1\\r\\n"+
-                "Host: www.gstatic.com\\r\\n"+
-                "User-Agent: Go-http-client/1.1\\r\\n"+
-                "Accept: */*\\r\\n"+
-                "Connection: close\\r\\n\\r\\n"
+            val request="GET http://www.gstatic.com/generate_204 HTTP/1.1\r\n"+
+                "Host: www.gstatic.com\r\n"+
+                "User-Agent: Go-http-client/1.1\r\n"+
+                "Accept: */*\r\n"+
+                "Connection: close\r\n\r\n"
             s.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
             s.getOutputStream().flush()
             val first=header(s).lineSequence().firstOrNull().orEmpty()
-            if(Regex("^HTTP/1\\\\.[01] 204(?:\\\\s|$)").containsMatchIn(first)) ms(started) else null
+            if(Regex("^HTTP/1\\.[01] 204(?:\\s|$)").containsMatchIn(first)) ms(started) else null
         } catch(_:Exception) { null }
         finally { try{s?.close()}catch(_:Exception){} }
     }
@@ -317,15 +317,15 @@ class MainActivity : Activity() {
             params.endpointIdentificationAlgorithm="HTTPS"
             tls.sslParameters=params
             tls.startHandshake()
-            val request="GET /generate_204 HTTP/1.1\\r\\n"+
-                "Host: www.gstatic.com\\r\\n"+
-                "User-Agent: Go-http-client/1.1\\r\\n"+
-                "Accept: */*\\r\\n"+
-                "Connection: close\\r\\n\\r\\n"
+            val request="GET /generate_204 HTTP/1.1\r\n"+
+                "Host: www.gstatic.com\r\n"+
+                "User-Agent: Go-http-client/1.1\r\n"+
+                "Accept: */*\r\n"+
+                "Connection: close\r\n\r\n"
             tls.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
             tls.getOutputStream().flush()
             val first=header(tls).lineSequence().firstOrNull().orEmpty()
-            if(!Regex("^HTTP/1\\\\.[01] 204(?:\\\\s|$)").containsMatchIn(first)) {
+            if(!Regex("^HTTP/1\\.[01] 204(?:\\s|$)").containsMatchIn(first)) {
                 tls.close()
                 null
             } else tls
