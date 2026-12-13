@@ -244,45 +244,101 @@ class MainActivity : Activity() {
         }
     }
 
+    // NekoBox-style URL test: complete an HTTPS request through the detected HTTPS proxy.
     private fun testTlsProxy(p:Proxy,sni:String?):Long? {
-        var outer:SSLSocket?=null; var inner:SSLSocket?=null
+        var outer:SSLSocket?=null
+        var inner:SSLSocket?=null
         return try {
-            val t=System.nanoTime(); val raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),3500); raw.soTimeout=5500
+            val started=System.nanoTime()
+            val raw=Socket()
+            raw.connect(InetSocketAddress(p.host,p.port),5000)
+            raw.soTimeout=5000
             outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-            outer.soTimeout=5500
+            outer.soTimeout=5000
             if(!sni.isNullOrBlank()) {
                 val params=outer.sslParameters
                 params.serverNames=listOf(SNIHostName(sni))
                 outer.sslParameters=params
             }
             outer.startHandshake()
-            if(!connect(outer))return null
-            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"www.gstatic.com",443,true) as SSLSocket
-            inner.soTimeout=5500; inner.startHandshake()
-            if(!get204(inner))null else ms(t)
-        } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{outer?.close()}catch(_:Exception){}}
+            if(!connectTo(outer,"www.gstatic.com:443")) return null
+            inner=urlTestTls(outer,started)
+            if(inner==null) null else ms(started)
+        } catch(_:Exception){null}
+        finally {try{inner?.close()}catch(_:Exception){};try{outer?.close()}catch(_:Exception){}}
     }
 
+    // HTTP proxy with CONNECT: test the actual HTTPS route, not just the CONNECT reply.
     private fun testConnectSsl(p:Proxy):Long? {
-        var raw:Socket?=null; var inner:SSLSocket?=null
+        var raw:Socket?=null
+        var inner:SSLSocket?=null
         return try {
-            val t=System.nanoTime(); raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),3500); raw.soTimeout=5500
-            if(!connect(raw))return null
-            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw,"www.gstatic.com",443,true) as SSLSocket
-            inner.soTimeout=5500; inner.startHandshake()
-            if(!get204(inner))null else ms(t)
-        } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{raw?.close()}catch(_:Exception){}}
+            val started=System.nanoTime()
+            raw=Socket()
+            raw.connect(InetSocketAddress(p.host,p.port),5000)
+            raw.soTimeout=5000
+            if(!connectTo(raw,"www.gstatic.com:443")) return null
+            inner=urlTestTls(raw,started)
+            if(inner==null) null else ms(started)
+        } catch(_:Exception){null}
+        finally {try{inner?.close()}catch(_:Exception){};try{raw?.close()}catch(_:Exception){}}
     }
 
+    // HTTP-only proxy: issue a real HTTP URL request and read the complete response headers.
+    // Proxies that support HTTPS CONNECT are measured separately as HTTP+SSL.
     private fun testPlain(p:Proxy):Long? {
         var s:Socket?=null
         return try {
-            val t=System.nanoTime(); s=Socket(); s.connect(InetSocketAddress(p.host,p.port),3500); s.soTimeout=5500
-            s.getOutputStream().write(("GET http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyProxyChecker/1.3.2\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+            val started=System.nanoTime()
+            s=Socket()
+            s.connect(InetSocketAddress(p.host,p.port),5000)
+            s.soTimeout=5000
+            val request="GET http://www.gstatic.com/generate_204 HTTP/1.1\\r\\n"+
+                "Host: www.gstatic.com\\r\\n"+
+                "User-Agent: Go-http-client/1.1\\r\\n"+
+                "Accept-Encoding: gzip\\r\\n"+
+                "Accept: */*\\r\\n"+
+                "Connection: close\\r\\n\\r\\n"
+            s.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
             s.getOutputStream().flush()
-            val line=header(s).lineSequence().firstOrNull().orEmpty()
-            if(Regex("^HTTP/\\d(?:\\.\\d)?\\s+(?:2\\d\\d|3\\d\\d)(?:\\s|$)").containsMatchIn(line))ms(t) else null
-        } catch(_:Exception){null} finally {try{s?.close()}catch(_:Exception){}}
+            val response=header(s)
+            val first=response.lineSequence().firstOrNull().orEmpty()
+            if(Regex("^HTTP/1\\\\.[01] [1-5][0-9][0-9](?: .*|)$").matches(first)) ms(started) else null
+        } catch(_:Exception){null}
+        finally {try{s?.close()}catch(_:Exception){}}
+    }
+
+    // Reusable HTTPS URL test over an already-established direct or CONNECT tunnel.
+    // Certificate chain and hostname are validated for the destination server.
+    private fun urlTestTls(tunnel:Socket,started:Long):SSLSocket? {
+        var tls:SSLSocket?=null
+        try {
+            tls=(SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(tunnel,"www.gstatic.com",443,true) as SSLSocket
+            tls.soTimeout=5000
+            val params=tls.sslParameters
+            params.endpointIdentificationAlgorithm="HTTPS"
+            tls.sslParameters=params
+            tls.startHandshake()
+            val request="GET /generate_204 HTTP/1.1\\r\\n"+
+                "Host: www.gstatic.com\\r\\n"+
+                "User-Agent: Go-http-client/1.1\\r\\n"+
+                "Accept-Encoding: gzip\\r\\n"+
+                "Accept: */*\\r\\n"+
+                "Connection: close\\r\\n\\r\\n"
+            tls.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
+            tls.getOutputStream().flush()
+            val response=header(tls)
+            val first=response.lineSequence().firstOrNull().orEmpty()
+            if(!Regex("^HTTP/1\\\\.[01] [1-5][0-9][0-9](?: .*|)$").matches(first)) {
+                tls.close()
+                return null
+            }
+            return tls
+        } catch(_:Exception) {
+            try{tls?.close()}catch(_:Exception){}
+            return null
+        }
     }
 
     private fun beginSniSearch() {
