@@ -305,7 +305,7 @@ class MainActivity : Activity() {
         finally { try{s?.close()}catch(_:Exception){} }
     }
 
-    // Reusable HTTPS URL test    // Complete a real HTTPS URL test over an established CONNECT tunnel.
+    // Complete a real HTTPS URL test over an established CONNECT tunnel.
     // Validate the destination certificate and hostname, and require the expected 204 response.
     private fun urlTestTls(tunnel:Socket):SSLSocket? {
         var tls:SSLSocket?=null
@@ -335,7 +335,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun beginSniSearch()    private fun beginSniSearch() {
+    private fun beginSniSearch() {
         if(running || sniRunning)return
         val targets=found.values.filter{it.type=="HTTPS" || it.type=="HTTP+SSL"}.sortedBy{it.ping}
         if(targets.isEmpty()) {
@@ -584,22 +584,70 @@ class MainActivity : Activity() {
         if(!::rows.isInitialized)return
         rows.removeAllViews()
         val list=found.values.sortedWith(compareBy<ResultProxy>{it.ping})
-        if(list.isEmpty()) rows.addView(TextView(this).apply{text="هنوز پروکسی سالمی پیدا نشده است";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(100,125,112));setPadding(d(8),d(24),d(8),d(24))},lp())
-        list.forEachIndexed { i,r ->
-            val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(243,251,246))}
-            cell(line,r.host,2.0f,false);cell(line,r.port.toString(),1.0f,false);cell(line,r.type,1.5f,false);cell(line,r.ping.toString()+"ms",1.0f,false)
-            line.addView(TextView(this).apply{text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(37,99,235));setOnClickListener{copyText(r.host+":"+r.port)}},LinearLayout.LayoutParams(0,d(34),0.8f))
-            rows.addView(line,lp());rows.addView(View(this).apply{setBackgroundColor(Color.rgb(216,237,224))},LinearLayout.LayoutParams(-1,d(1)))
+        if(list.isEmpty()) rows.addView(TextView(this).apply{
+            text="هنوز پروکسی سالمی پیدا نشده است";textSize=12f;gravity=Gravity.CENTER
+            setTextColor(Color.rgb(100,125,112));setPadding(d(8),d(24),d(8),d(24))
+        },lp())
+        list.forEach { r ->
+            val accent=when(r.type) {
+                "HTTPS" -> Color.rgb(126,72,190)
+                "HTTP+SSL" -> Color.rgb(37,99,180)
+                else -> Color.rgb(34,139,94)
+            }
+            val fill=when(r.type) {
+                "HTTPS" -> Color.rgb(248,243,255)
+                "HTTP+SSL" -> Color.rgb(240,247,255)
+                else -> Color.rgb(240,250,244)
+            }
+            val card=LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL
+                setPadding(d(7),d(4),d(7),d(4))
+                background=bg(fill,accent)
+            }
+            val line=LinearLayout(this).apply {
+                orientation=LinearLayout.HORIZONTAL
+                gravity=Gravity.CENTER_VERTICAL
+            }
+            cell(line,r.host,2.0f,false)
+            cell(line,r.port.toString(),0.85f,false)
+            line.addView(TextView(this).apply {
+                text=r.type;textSize=9f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE);setPadding(d(5),d(4),d(5),d(4))
+                background=bg(accent,accent);maxLines=1
+            },LinearLayout.LayoutParams(0,d(29),1.25f))
+            cell(line,r.ping.toString()+" ms",1.0f,false)
+            line.addView(TextView(this).apply {
+                text="کپی";textSize=9.5f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE);setPadding(d(5),d(4),d(5),d(4))
+                background=bg(accent,accent)
+                setOnClickListener{copyText(r.host+":"+r.port)}
+            },LinearLayout.LayoutParams(0,d(29),0.8f))
+            card.addView(line,lp())
+            rows.addView(card,lp().apply{bottomMargin=d(5)})
         }
         if(::sniRows.isInitialized) {
             sniRows.removeAllViews()
             val sList=sniFound.values.sortedWith(compareByDescending<SniResult>{it.speed}.thenBy{it.ping})
-            if(sList.isEmpty()) sniRows.addView(TextView(this).apply{text="هنوز SNI تأییدشده‌ای پیدا نشده است";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(112,91,137));setPadding(d(8),d(24),d(8),d(24))},lp())
+            if(sList.isEmpty()) sniRows.addView(TextView(this).apply{
+                text="هنوز SNI تأییدشده‌ای پیدا نشده است";textSize=12f;gravity=Gravity.CENTER
+                setTextColor(Color.rgb(112,91,137));setPadding(d(8),d(24),d(8),d(24))
+            },lp())
             sList.forEachIndexed { i,r ->
-                val line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;if(i%2==0)setBackgroundColor(Color.rgb(250,247,255))}
-                cell(line,r.host,1.6f,false);cell(line,r.port.toString(),0.75f,false);cell(line,r.type,0.9f,false);cell(line,r.sni,1.7f,false);cell(line,r.newPort?.toString() ?: "-",0.9f,false)
-                line.addView(TextView(this).apply{text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(112,64,170));setOnClickListener{copyText(r.sni)}},LinearLayout.LayoutParams(0,d(34),0.7f))
-                sniRows.addView(line,lp());sniRows.addView(View(this).apply{setBackgroundColor(Color.rgb(228,216,241))},LinearLayout.LayoutParams(-1,d(1)))
+                val line=LinearLayout(this).apply{
+                    orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+                    setPadding(d(2),d(2),d(2),d(2))
+                    if(i%2==0)setBackgroundColor(Color.rgb(250,247,255))
+                }
+                cell(line,r.host,1.6f,false);cell(line,r.port.toString(),0.75f,false)
+                cell(line,r.type,0.9f,false);cell(line,r.sni,1.7f,false)
+                cell(line,r.newPort?.toString() ?: "-",0.9f,false)
+                line.addView(TextView(this).apply{
+                    text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD
+                    setTextColor(Color.rgb(112,64,170))
+                    setOnClickListener{copyText(r.sni)}
+                },LinearLayout.LayoutParams(0,d(34),0.7f))
+                sniRows.addView(line,lp())
+                sniRows.addView(View(this).apply{setBackgroundColor(Color.rgb(228,216,241))},LinearLayout.LayoutParams(-1,d(1)))
             }
         }
     }
