@@ -37,6 +37,9 @@ class MainActivity : Activity() {
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
     private val sniFound = ConcurrentHashMap<String, SniResult>()
+    // Keep completed input proxies across Stop/Start so a resumed scan only processes unfinished entries.
+    private val completedInputs = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var activeInputSignature: String = ""
     @Volatile private var running = false
     @Volatile private var sniRunning = false
     private lateinit var input: EditText
@@ -158,7 +161,7 @@ class MainActivity : Activity() {
         if(::start.isInitialized)start.isEnabled=true
         if(::stop.isInitialized)stop.isEnabled=false
         if(::findSni.isInitialized)findSni.isEnabled=false
-        input.text.clear(); found.clear(); sniFound.clear(); drawRows()
+        input.text.clear(); found.clear(); sniFound.clear(); completedInputs.clear(); activeInputSignature = ""; drawRows()
         status.text="ورودی و همه نتایج پاک شدند"
     }
 
@@ -168,18 +171,41 @@ class MainActivity : Activity() {
         if (input.text.toString() != normalized) { input.setText(normalized); input.setSelection(input.text.length) }
         val parsed = parse(normalized)
         if(parsed.first.isEmpty()) { Toast.makeText(this,"IP:PORT معتبر وارد کن",Toast.LENGTH_SHORT).show(); return }
-        found.clear(); sniFound.clear(); drawRows(); cancelled.set(false); synchronized(jobs){jobs.clear()}
+        val signature = parsed.first.map { it.host+":"+it.port }.sorted().joinToString("|")
+        // A genuinely different input list starts a fresh scan; the same list resumes.
+        if(activeInputSignature != signature) {
+            found.clear()
+            sniFound.clear()
+            completedInputs.clear()
+            activeInputSignature = signature
+            drawRows()
+        }
+        val list = parsed.first.filterNot { completedInputs.contains(it.host+":"+it.port) }
+        if(list.isEmpty()) {
+            running=false
+            start.isEnabled=true
+            stop.isEnabled=false
+            findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
+            status.text="همه سرورها قبلاً بررسی شده‌اند | سالم: "+found.size+" | برای بررسی مجدد، ورودی را پاک و دوباره وارد کن"
+            drawRows()
+            return
+        }
+        cancelled.set(false); synchronized(jobs){jobs.clear()}
         running=true; start.isEnabled=false; stop.isEnabled=true; findSni.isEnabled=false
-        val list=parsed.first; val done=AtomicInteger(0); val count=AtomicInteger(0)
-        status.text="شروع تست "+list.size+" سرور... | ۸ سرور همزمان، سه نوع اتصال موازی"
+        val done=AtomicInteger(0)
+        val count=AtomicInteger(found.size)
+        status.text="ادامه تست از محل توقف | باقی‌مانده: "+list.size+" از "+parsed.first.size+" | نتایج قبلی: "+found.size
         list.forEach { p ->
             val job=pool.submit {
                 try {
                     if(!cancelled.get()) {
                         val results=checkAll(p)
-                        if(!cancelled.get()) results.forEach { r ->
-                            found[p.host+":"+p.port+":"+r.type]=r
-                            count.incrementAndGet()
+                        if(!cancelled.get()) {
+                            results.forEach { r ->
+                                found[p.host+":"+p.port+":"+r.type]=r
+                            }
+                            // Mark even a fully checked proxy with no working protocol, so resume skips it.
+                            completedInputs.add(p.host+":"+p.port)
                         }
                     }
                 } finally {
@@ -187,7 +213,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         if(running) {
                             drawRows()
-                            status.text="بررسی: "+n+" / "+list.size+"    |    سالم: "+count.get()+"    |    ورودی نامعتبر: "+parsed.second
+                            status.text="ادامه بررسی: "+n+" / "+list.size+"    |    سالم: "+found.size+"    |    تکمیل‌شده: "+completedInputs.size+" / "+parsed.first.size+"    |    ورودی نامعتبر: "+parsed.second
                             if(n==list.size) finishScan()
                         }
                     }
