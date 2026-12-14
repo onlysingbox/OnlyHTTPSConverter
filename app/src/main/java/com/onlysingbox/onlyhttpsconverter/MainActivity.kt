@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     // Keep completed input proxies across Stop/Start so a resumed scan only processes unfinished entries.
     private val completedInputs = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var activeInputSignature: String = ""
+    @Volatile private var scanGeneration: Int = 0
     @Volatile private var running = false
     @Volatile private var sniRunning = false
     private lateinit var input: EditText
@@ -155,6 +156,7 @@ class MainActivity : Activity() {
     }
 
     private fun clearAll() {
+        scanGeneration++
         cancelled.set(true)
         synchronized(jobs){jobs.forEach{it.cancel(true)};jobs.clear()}
         running=false; sniRunning=false
@@ -191,6 +193,8 @@ class MainActivity : Activity() {
             return
         }
         cancelled.set(false); synchronized(jobs){jobs.clear()}
+        scanGeneration++
+        val generation = scanGeneration
         running=true; start.isEnabled=false; stop.isEnabled=true; findSni.isEnabled=false
         val done=AtomicInteger(0)
         val count=AtomicInteger(found.size)
@@ -200,7 +204,7 @@ class MainActivity : Activity() {
                 try {
                     if(!cancelled.get()) {
                         val results=checkAll(p)
-                        if(!cancelled.get()) {
+                        if(!cancelled.get() && generation == scanGeneration) {
                             results.forEach { r ->
                                 found[p.host+":"+p.port+":"+r.type]=r
                             }
@@ -211,7 +215,7 @@ class MainActivity : Activity() {
                 } finally {
                     val n=done.incrementAndGet()
                     runOnUiThread {
-                        if(running) {
+                        if(running && generation == scanGeneration) {
                             drawRows()
                             status.text="ادامه بررسی: "+n+" / "+list.size+"    |    سالم: "+found.size+"    |    تکمیل‌شده: "+completedInputs.size+" / "+parsed.first.size+"    |    ورودی نامعتبر: "+parsed.second
                             if(n==list.size) finishScan()
@@ -225,6 +229,7 @@ class MainActivity : Activity() {
 
     private fun halt() {
         if(!running && !sniRunning)return
+        scanGeneration++
         cancelled.set(true); running=false; sniRunning=false
         synchronized(jobs){jobs.forEach{it.cancel(true)};jobs.clear()}
         start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
