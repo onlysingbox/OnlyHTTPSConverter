@@ -329,23 +329,30 @@ class MainActivity : Activity() {
         InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test")
     )
 
-    // Each protocol is accepted only after two independent international destinations return their expected response.
-    // Probes run in a dedicated bounded pool; once two pass, the remaining probe is cancelled.
+    // Google and Cloudflare are the primary checks. Microsoft is only a fallback
+    // when exactly one primary destination succeeds, so a Microsoft-only block
+    // cannot reject a proxy that is reachable through both primary destinations.
     private fun verifyInternational(p:Proxy, mode:String):Long? {
         if(cancelled.get()) return null
+        val primaryTargets=internationalTargets.take(2)
+        val fallbackTarget=internationalTargets[2]
         val completion=ExecutorCompletionService<Pair<Long,Boolean>>(verifyPool)
-        val futures=internationalTargets.map { target ->
-            completion.submit(Callable {
-                val started=System.nanoTime()
-                val ok=probeInternationalTarget(p,mode,target)
-                Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
-            })
-        }
+        val futures=mutableListOf<Future<Pair<Long,Boolean>>>()
         val successful=mutableListOf<Long>()
-        var received=0
         val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9)
+        var received=0
         try {
-            while(received<futures.size && successful.size<2 && !cancelled.get()) {
+            primaryTargets.forEach { target ->
+                futures.add(completion.submit(Callable {
+                    val started=System.nanoTime()
+                    val ok=probeInternationalTarget(p,mode,target)
+                    Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
+                }))
+            }
+
+            // Wait for both primary checks. Two successes are sufficient;
+            // otherwise Microsoft is consulted only if exactly one succeeded.
+            while(received<futures.size && !cancelled.get()) {
                 val remaining=deadline-System.nanoTime()
                 if(remaining<=0L) break
                 val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
@@ -355,14 +362,34 @@ class MainActivity : Activity() {
                     if(result.second) successful.add(result.first)
                 } catch(_:Exception) {}
             }
+
+            if(cancelled.get()) return null
+            if(successful.size>=2) {
+                return successful.take(2).average().toLong().coerceAtLeast(1)
+            }
+            if(successful.size!=1) return null
+
+            val remaining=deadline-System.nanoTime()
+            if(remaining<=0L) return null
+            val fallback=completion.submit(Callable {
+                val started=System.nanoTime()
+                val ok=probeInternationalTarget(p,mode,fallbackTarget)
+                Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
+            })
+            futures.add(fallback)
+            val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: return null
+            return try {
+                val result=completed.get()
+                if(result.second && !cancelled.get()) {
+                    ((successful.first()+result.first)/2).coerceAtLeast(1)
+                } else null
+            } catch(_:Exception) { null }
         } catch(_:InterruptedException) {
             Thread.currentThread().interrupt()
+            return null
         } finally {
             futures.forEach { if(!it.isDone) it.cancel(true) }
         }
-        if(successful.size<2 || cancelled.get()) return null
-        // Representative response time: average of the two successful independent checks.
-        return (successful.take(2).average().toLong()).coerceAtLeast(1)
     }
 
     private fun probeInternationalTarget(p:Proxy,mode:String,target:InternationalTarget):Boolean {
