@@ -203,7 +203,7 @@ class MainActivity : Activity() {
             val job=pool.submit {
                 try {
                     if(!cancelled.get()) {
-                        val results=checkAll(p)
+                        val results=checkAll(p, generation)
                         if(!cancelled.get() && generation == scanGeneration) {
                             results.forEach { r ->
                                 found[p.host+":"+p.port+":"+r.type]=r
@@ -262,22 +262,32 @@ class MainActivity : Activity() {
         return Pair(map.values.toList(),bad)
     }
 
-    private fun checkAll(p:Proxy):List<ResultProxy> {
-        if (cancelled.get()) return emptyList()
+    private fun checkAll(p:Proxy, generation:Int):List<ResultProxy> {
+        if (cancelled.get() || generation != scanGeneration) return emptyList()
         val https = probePool.submit<Long?> { testTlsProxy(p,null) }
         val httpSsl = probePool.submit<Long?> { testConnectSsl(p) }
         val http = probePool.submit<Long?> { testPlain(p) }
         val results=mutableListOf<ResultProxy>()
         try {
-            val httpsPing = try { https.get(10, TimeUnit.SECONDS) } catch (_:Exception) { https.cancel(true); null }
+            val httpsPing = try { https.get(10, TimeUnit.SECONDS) }
+                catch (_:InterruptedException) { Thread.currentThread().interrupt(); return emptyList() }
+                catch (_:Exception) { https.cancel(true); null }
             if (httpsPing != null) results.add(ResultProxy(p.host,p.port,"HTTPS",httpsPing))
-            val httpSslPing = try { httpSsl.get(10, TimeUnit.SECONDS) } catch (_:Exception) { httpSsl.cancel(true); null }
+            if (cancelled.get() || generation != scanGeneration) return emptyList()
+            val httpSslPing = try { httpSsl.get(10, TimeUnit.SECONDS) }
+                catch (_:InterruptedException) { Thread.currentThread().interrupt(); return emptyList() }
+                catch (_:Exception) { httpSsl.cancel(true); null }
             if (httpSslPing != null) results.add(ResultProxy(p.host,p.port,"HTTP+SSL",httpSslPing))
-            val httpPing = try { http.get(10, TimeUnit.SECONDS) } catch (_:Exception) { http.cancel(true); null }
+            if (cancelled.get() || generation != scanGeneration) return emptyList()
+            val httpPing = try { http.get(10, TimeUnit.SECONDS) }
+                catch (_:InterruptedException) { Thread.currentThread().interrupt(); return emptyList() }
+                catch (_:Exception) { http.cancel(true); null }
             if (httpPing != null) results.add(ResultProxy(p.host,p.port,"HTTP",httpPing))
             return results
         } finally {
-            if (cancelled.get()) { https.cancel(true); httpSsl.cancel(true); http.cancel(true) }
+            if (cancelled.get() || generation != scanGeneration || Thread.currentThread().isInterrupted) {
+                https.cancel(true); httpSsl.cancel(true); http.cancel(true)
+            }
         }
     }
 
