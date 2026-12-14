@@ -122,6 +122,7 @@ class MainActivity : Activity() {
 
         val outputCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(229,249,240),Color.rgb(104,190,145)) }
         val outputTitle=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        outputTitle.addView(smallClear("پاک", Color.rgb(204,55,75)) { clearMainOutput() },LinearLayout.LayoutParams(-2,d(27)).apply{marginEnd=d(6)})
         outputTitle.addView(TextView(this).apply { text="نتایج تست"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,112,75)); setPadding(d(3),0,d(3),d(6)) },LinearLayout.LayoutParams(0,-2,1f))
         outputTitle.addView(TextView(this).apply { text="کپی همه IP:PORT"; textSize=10f; typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.CENTER; setTextColor(Color.WHITE); setPadding(d(10),d(6),d(10),d(6)); background=bg(Color.rgb(34,139,94),Color.rgb(24,112,75)); setOnClickListener {
             val all=found.values.sortedBy{it.ping}.joinToString("\n"){it.host+":"+it.port}
@@ -141,7 +142,10 @@ class MainActivity : Activity() {
         findSni = btn("پیدا کردن SNI", Color.rgb(126,72,190)) { beginSniSearch() }.apply { isEnabled=false }
         body.addView(findSni,lp().apply { topMargin=d(9); bottomMargin=d(7) })
         val sniCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(243,235,255),Color.rgb(166,128,220)) }
-        sniCard.addView(TextView(this).apply { text="نتایج SNI"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(99,54,151)); setPadding(d(3),0,d(3),d(6)) },lp())
+        val sniTitle=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+        sniTitle.addView(smallClear("پاک", Color.rgb(126,72,190)) { clearSniOutput() },LinearLayout.LayoutParams(-2,d(27)).apply{marginEnd=d(6)})
+        sniTitle.addView(TextView(this).apply { text="نتایج SNI"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(99,54,151)); setPadding(d(3),0,d(3),d(6)) },LinearLayout.LayoutParams(0,-2,1f))
+        sniCard.addView(sniTitle,lp())
         val sniHeader=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         cell(sniHeader,"IP",1.6f,true);cell(sniHeader,"Port",0.75f,true);cell(sniHeader,"Type",0.9f,true);cell(sniHeader,"SNI",1.7f,true);cell(sniHeader,"Port New",0.9f,true);cell(sniHeader,"کپی SNI",0.7f,true)
         sniCard.addView(sniHeader,lp());sniCard.addView(View(this).apply{setBackgroundColor(Color.rgb(218,199,241))},LinearLayout.LayoutParams(-1,d(1)))
@@ -155,6 +159,28 @@ class MainActivity : Activity() {
         outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
     }
 
+    private fun smallClear(label:String,color:Int,action:()->Unit)=TextView(this).apply{
+        text=label;textSize=9f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE);setPadding(d(9),d(3),d(9),d(3))
+        background=bg(color,color);setOnClickListener{action()}
+    }
+
+    private fun clearMainOutput() {
+        if(running || sniRunning) halt()
+        found.clear()
+        completedInputs.clear()
+        drawRows()
+        findSni.isEnabled=false
+        status.text="نتایج تست پاک شدند؛ ورودی برای تست دوباره حفظ شد"
+    }
+
+    private fun clearSniOutput() {
+        if(sniRunning) halt()
+        sniFound.clear()
+        drawRows()
+        status.text="نتایج SNI پاک شدند؛ ورودی و نتایج تست اصلی حفظ شدند"
+    }
+
     private fun clearAll() {
         scanGeneration++
         cancelled.set(true)
@@ -163,8 +189,8 @@ class MainActivity : Activity() {
         if(::start.isInitialized)start.isEnabled=true
         if(::stop.isInitialized)stop.isEnabled=false
         if(::findSni.isInitialized)findSni.isEnabled=false
-        input.text.clear(); found.clear(); sniFound.clear(); completedInputs.clear(); activeInputSignature = ""; drawRows()
-        status.text="ورودی و همه نتایج پاک شدند"
+        found.clear(); sniFound.clear(); completedInputs.clear(); drawRows()
+        status.text="نتایج پاک شدند؛ ورودی حفظ شد"
     }
 
     private fun begin() {
@@ -293,93 +319,44 @@ class MainActivity : Activity() {
 
     // HTTPS proxy: TLS to the proxy, CONNECT to the destination, then a verified HTTPS URL test.
     private fun testTlsProxy(p:Proxy,sni:String?):Long? {
-        var outer:SSLSocket?=null
-        var inner:SSLSocket?=null
+        var outer:SSLSocket?=null; var inner:SSLSocket?=null
         return try {
-            val started=System.nanoTime()
-            val raw=Socket()
-            raw.connect(InetSocketAddress(p.host,p.port),4000)
-            raw.soTimeout=6000
+            val t=System.nanoTime(); val raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),3500); raw.soTimeout=5500
             outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-            outer.soTimeout=6000
+            outer.soTimeout=5500
             if(!sni.isNullOrBlank()) {
                 val params=outer.sslParameters
                 params.serverNames=listOf(SNIHostName(sni))
                 outer.sslParameters=params
             }
             outer.startHandshake()
-            if(!connectTo(outer,"www.gstatic.com:443")) return null
-            inner=urlTestTls(outer) ?: return null
-            ms(started)
-        } catch(_:Exception) { null }
-        finally { try{inner?.close()}catch(_:Exception){}; try{outer?.close()}catch(_:Exception){} }
+            if(!connect(outer))return null
+            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"www.gstatic.com",443,true) as SSLSocket
+            inner.soTimeout=5500; inner.startHandshake()
+            if(!get204(inner))null else ms(t)
+        } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{outer?.close()}catch(_:Exception){}}
     }
 
-    // HTTP proxy with CONNECT: require a real TLS handshake and a successful URL response.
     private fun testConnectSsl(p:Proxy):Long? {
-        var raw:Socket?=null
-        var inner:SSLSocket?=null
+        var raw:Socket?=null; var inner:SSLSocket?=null
         return try {
-            val started=System.nanoTime()
-            raw=Socket()
-            raw.connect(InetSocketAddress(p.host,p.port),4000)
-            raw.soTimeout=6000
-            if(!connectTo(raw,"www.gstatic.com:443")) return null
-            inner=urlTestTls(raw) ?: return null
-            ms(started)
-        } catch(_:Exception) { null }
-        finally { try{inner?.close()}catch(_:Exception){}; try{raw?.close()}catch(_:Exception){} }
+            val t=System.nanoTime(); raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),3500); raw.soTimeout=5500
+            if(!connect(raw))return null
+            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw,"www.gstatic.com",443,true) as SSLSocket
+            inner.soTimeout=5500; inner.startHandshake()
+            if(!get204(inner))null else ms(t)
+        } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{raw?.close()}catch(_:Exception){}}
     }
 
-    // Plain HTTP proxy: send an absolute-form request and accept only a successful 204 probe.
     private fun testPlain(p:Proxy):Long? {
         var s:Socket?=null
         return try {
-            val started=System.nanoTime()
-            s=Socket()
-            s.connect(InetSocketAddress(p.host,p.port),4000)
-            s.soTimeout=6000
-            val request="GET http://www.gstatic.com/generate_204 HTTP/1.1\r\n"+
-                "Host: www.gstatic.com\r\n"+
-                "User-Agent: Go-http-client/1.1\r\n"+
-                "Accept: */*\r\n"+
-                "Connection: close\r\n\r\n"
-            s.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
+            val t=System.nanoTime(); s=Socket(); s.connect(InetSocketAddress(p.host,p.port),3500); s.soTimeout=5500
+            s.getOutputStream().write(("GET http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyProxyChecker/1.3.2\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             s.getOutputStream().flush()
-            val first=header(s).lineSequence().firstOrNull().orEmpty()
-            if(Regex("^HTTP/1\\.[01] 204(?:\\s|$)").containsMatchIn(first)) ms(started) else null
-        } catch(_:Exception) { null }
-        finally { try{s?.close()}catch(_:Exception){} }
-    }
-
-    // Complete a real HTTPS URL test over an established CONNECT tunnel.
-    // Validate the destination certificate and hostname, and require the expected 204 response.
-    private fun urlTestTls(tunnel:Socket):SSLSocket? {
-        var tls:SSLSocket?=null
-        return try {
-            tls=(SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(tunnel,"www.gstatic.com",443,true) as SSLSocket
-            tls.soTimeout=6000
-            val params=tls.sslParameters
-            params.endpointIdentificationAlgorithm="HTTPS"
-            tls.sslParameters=params
-            tls.startHandshake()
-            val request="GET /generate_204 HTTP/1.1\r\n"+
-                "Host: www.gstatic.com\r\n"+
-                "User-Agent: Go-http-client/1.1\r\n"+
-                "Accept: */*\r\n"+
-                "Connection: close\r\n\r\n"
-            tls.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
-            tls.getOutputStream().flush()
-            val first=header(tls).lineSequence().firstOrNull().orEmpty()
-            if(!Regex("^HTTP/1\\.[01] 204(?:\\s|$)").containsMatchIn(first)) {
-                tls.close()
-                null
-            } else tls
-        } catch(_:Exception) {
-            try{tls?.close()}catch(_:Exception){}
-            null
-        }
+            val line=header(s).lineSequence().firstOrNull().orEmpty()
+            if(Regex("^HTTP/\\d(?:\\.\\d)?\\s+(?:2\\d\\d|3\\d\\d)(?:\\s|$)").containsMatchIn(line))ms(t) else null
+        } catch(_:Exception){null} finally {try{s?.close()}catch(_:Exception){}}
     }
 
     private fun beginSniSearch() {
@@ -637,13 +614,13 @@ class MainActivity : Activity() {
         },lp())
         list.forEach { r ->
             val accent=when(r.type) {
-                "HTTPS" -> Color.rgb(126,72,190)
-                "HTTP+SSL" -> Color.rgb(37,99,180)
+                "HTTPS" -> Color.rgb(37,99,235)
+                "HTTP+SSL" -> Color.rgb(126,72,190)
                 else -> Color.rgb(34,139,94)
             }
             val fill=when(r.type) {
-                "HTTPS" -> Color.rgb(248,243,255)
-                "HTTP+SSL" -> Color.rgb(240,247,255)
+                "HTTPS" -> Color.rgb(240,247,255)
+                "HTTP+SSL" -> Color.rgb(248,243,255)
                 else -> Color.rgb(240,250,244)
             }
             val card=LinearLayout(this).apply {
