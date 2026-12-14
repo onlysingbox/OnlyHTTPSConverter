@@ -379,6 +379,7 @@ class MainActivity : Activity() {
                 val ok=probeInternationalTarget(p,mode,fallbackTarget)
                 Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
             })
+            futures.add(fallback)
             val completed=fallbackCompletion.poll(remaining,TimeUnit.NANOSECONDS) ?: return null
             return try {
                 val result=completed.get()
