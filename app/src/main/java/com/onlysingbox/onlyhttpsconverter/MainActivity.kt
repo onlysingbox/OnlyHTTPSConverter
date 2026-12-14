@@ -413,7 +413,7 @@ class MainActivity : Activity() {
 
     private fun validateInternationalResponse(responseHeader:String,socket:Socket,target:InternationalTarget):Boolean {
         val status=responseHeader.lineSequence().firstOrNull().orEmpty()
-        if(!Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+"+target.expectedCode+"(?:\\\\s|$)").containsMatchIn(status)) return false
+        if(!Regex("^HTTP/\\d(?:\\.\\d)?\\s+"+target.expectedCode+"(?:\\s|$)").containsMatchIn(status)) return false
         if(target.expectedBody==null) return true
         val body=ByteArrayOutputStream()
         val buffer=ByteArray(128)
