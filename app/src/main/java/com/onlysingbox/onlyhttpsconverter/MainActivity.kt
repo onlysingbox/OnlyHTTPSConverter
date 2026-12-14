@@ -189,8 +189,10 @@ class MainActivity : Activity() {
         if(::start.isInitialized)start.isEnabled=true
         if(::stop.isInitialized)stop.isEnabled=false
         if(::findSni.isInitialized)findSni.isEnabled=false
+        input.text.clear()
+        activeInputSignature = ""
         found.clear(); sniFound.clear(); completedInputs.clear(); drawRows()
-        status.text="نتایج پاک شدند؛ ورودی حفظ شد"
+        status.text="ورودی و همه نتایج پاک شدند"
     }
 
     private fun begin() {
