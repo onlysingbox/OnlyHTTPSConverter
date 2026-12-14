@@ -166,7 +166,7 @@ class MainActivity : Activity() {
     }
 
     private fun clearMainOutput() {
-        if(running || sniRunning) halt()
+        if(running) halt()
         found.clear()
         completedInputs.clear()
         drawRows()
