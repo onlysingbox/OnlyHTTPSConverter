@@ -33,6 +33,8 @@ import javax.net.ssl.*
 class MainActivity : Activity() {
     private val pool = Executors.newFixedThreadPool(8)
     private val probePool = Executors.newFixedThreadPool(24)
+    // Separate bounded pool prevents nested parallel verification from starving protocol probes.
+    private val verifyPool = Executors.newFixedThreadPool(18)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
@@ -319,47 +321,126 @@ class MainActivity : Activity() {
         }
     }
 
-    // HTTPS proxy: TLS to the proxy, CONNECT to the destination, then a verified HTTPS URL test.
-    private fun testTlsProxy(p:Proxy,sni:String?):Long? {
-        var outer:SSLSocket?=null; var inner:SSLSocket?=null
-        return try {
-            val t=System.nanoTime(); val raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),3500); raw.soTimeout=5500
-            outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-            outer.soTimeout=5500
-            if(!sni.isNullOrBlank()) {
-                val params=outer.sslParameters
-                params.serverNames=listOf(SNIHostName(sni))
-                outer.sslParameters=params
+    private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
+
+    private val internationalTargets = listOf(
+        InternationalTarget("www.gstatic.com","/generate_204",204),
+        InternationalTarget("cp.cloudflare.com","/generate_204",204),
+        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test")
+    )
+
+    // Each protocol is accepted only after two independent international destinations return their expected response.
+    // Probes run in a dedicated bounded pool; once two pass, the remaining probe is cancelled.
+    private fun verifyInternational(p:Proxy, mode:String):Long? {
+        if(cancelled.get()) return null
+        val completion=ExecutorCompletionService<Pair<Long,Boolean>>(verifyPool)
+        val futures=internationalTargets.map { target ->
+            completion.submit(Callable {
+                val started=System.nanoTime()
+                val ok=probeInternationalTarget(p,mode,target)
+                Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
+            })
+        }
+        val successful=mutableListOf<Long>()
+        var received=0
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9)
+        try {
+            while(received<futures.size && successful.size<2 && !cancelled.get()) {
+                val remaining=deadline-System.nanoTime()
+                if(remaining<=0L) break
+                val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
+                received++
+                try {
+                    val result=completed.get()
+                    if(result.second) successful.add(result.first)
+                } catch(_:Exception) {}
             }
-            outer.startHandshake()
-            if(!connect(outer))return null
-            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"www.gstatic.com",443,true) as SSLSocket
-            inner.soTimeout=5500; inner.startHandshake()
-            if(!get204(inner))null else ms(t)
-        } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{outer?.close()}catch(_:Exception){}}
+        } catch(_:InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            futures.forEach { if(!it.isDone) it.cancel(true) }
+        }
+        if(successful.size<2 || cancelled.get()) return null
+        // Representative response time: average of the two successful independent checks.
+        return (successful.take(2).average().toLong()).coerceAtLeast(1)
     }
 
-    private fun testConnectSsl(p:Proxy):Long? {
-        var raw:Socket?=null; var inner:SSLSocket?=null
+    private fun probeInternationalTarget(p:Proxy,mode:String,target:InternationalTarget):Boolean {
+        var raw:Socket?=null
+        var outer:SSLSocket?=null
+        var inner:SSLSocket?=null
         return try {
-            val t=System.nanoTime(); raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),3500); raw.soTimeout=5500
-            if(!connect(raw))return null
-            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw,"www.gstatic.com",443,true) as SSLSocket
-            inner.soTimeout=5500; inner.startHandshake()
-            if(!get204(inner))null else ms(t)
-        } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{raw?.close()}catch(_:Exception){}}
+            raw=Socket()
+            raw.connect(InetSocketAddress(p.host,p.port),3000)
+            raw.soTimeout=5000
+            var transport:Socket=raw
+
+            if(mode=="HTTPS") {
+                outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
+                outer.soTimeout=5000
+                outer.startHandshake()
+                if(!connectTo(outer,target.host+":443")) return false
+                transport=outer
+            } else if(mode=="HTTP+SSL") {
+                if(!connectTo(raw,target.host+":443")) return false
+            }
+
+            if(mode!="HTTP") {
+                inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(transport,target.host,443,true) as SSLSocket
+                inner.soTimeout=5000
+                inner.startHandshake()
+                val request="GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+                inner.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
+                inner.getOutputStream().flush()
+                val responseHeader=header(inner)
+                validateInternationalResponse(responseHeader,inner,target)
+            } else {
+                val url="http://"+target.host+target.path
+                val request="GET "+url+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+                raw.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
+                raw.getOutputStream().flush()
+                val responseHeader=header(raw)
+                validateInternationalResponse(responseHeader,raw,target)
+            }
+        } catch(_:Exception) { false }
+        finally {
+            try{inner?.close()}catch(_:Exception){}
+            try{outer?.close()}catch(_:Exception){}
+            try{raw?.close()}catch(_:Exception){}
+        }
     }
 
-    private fun testPlain(p:Proxy):Long? {
-        var s:Socket?=null
-        return try {
-            val t=System.nanoTime(); s=Socket(); s.connect(InetSocketAddress(p.host,p.port),3500); s.soTimeout=5500
-            s.getOutputStream().write(("GET http://www.gstatic.com/generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyProxyChecker/1.3.2\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
-            s.getOutputStream().flush()
-            val line=header(s).lineSequence().firstOrNull().orEmpty()
-            if(Regex("^HTTP/\\d(?:\\.\\d)?\\s+(?:2\\d\\d|3\\d\\d)(?:\\s|$)").containsMatchIn(line))ms(t) else null
-        } catch(_:Exception){null} finally {try{s?.close()}catch(_:Exception){}}
+    private fun validateInternationalResponse(responseHeader:String,socket:Socket,target:InternationalTarget):Boolean {
+        val status=responseHeader.lineSequence().firstOrNull().orEmpty()
+        if(!Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+"+target.expectedCode+"(?:\\\\s|$)").containsMatchIn(status)) return false
+        if(target.expectedBody==null) return true
+        val body=ByteArrayOutputStream()
+        val buffer=ByteArray(128)
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(2)
+        while(body.size()<512 && System.nanoTime()<deadline && !cancelled.get()) {
+            val available=socket.getInputStream().available()
+            if(available<=0) {
+                if(body.size()>0) break
+                Thread.sleep(20)
+                continue
+            }
+            val n=socket.getInputStream().read(buffer,0,minOf(buffer.size,available,512-body.size()))
+            if(n<0) break
+            body.write(buffer,0,n)
+            if(body.toString("UTF-8").contains(target.expectedBody)) return true
+        }
+        return body.toString("UTF-8").contains(target.expectedBody)
     }
+
+    // HTTPS proxy: TLS to the proxy, CONNECT to each destination, then verified TLS to that destination.
+    private fun testTlsProxy(p:Proxy,sni:String?):Long? = verifyInternational(p,"HTTPS")
+
+    // Plain HTTP proxy using CONNECT followed by verified TLS to each international destination.
+    private fun testConnectSsl(p:Proxy):Long? = verifyInternational(p,"HTTP+SSL")
+
+    // Plain HTTP proxy: each target is requested using absolute-form HTTP.
+    private fun testPlain(p:Proxy):Long? = verifyInternational(p,"HTTP")
 
     private fun beginSniSearch() {
         if(running || sniRunning)return
@@ -703,5 +784,5 @@ class MainActivity : Activity() {
     private fun bg(fill:Int,stroke:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=d(12).toFloat();setStroke(d(1),stroke)}
     private fun lp()=LinearLayout.LayoutParams(-1,-2)
     private fun d(v:Int)=(v*resources.displayMetrics.density).toInt()
-    override fun onDestroy(){cancelled.set(true);synchronized(jobs){jobs.forEach{it.cancel(true)}};pool.shutdownNow();probePool.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){cancelled.set(true);synchronized(jobs){jobs.forEach{it.cancel(true)}};pool.shutdownNow();probePool.shutdownNow();verifyPool.shutdownNow();super.onDestroy()}
 }
