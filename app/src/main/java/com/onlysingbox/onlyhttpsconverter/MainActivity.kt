@@ -369,15 +369,17 @@ class MainActivity : Activity() {
             }
             if(successful.size!=1) return null
 
+            // Do not let a late primary result be mistaken for Microsoft's fallback.
+            futures.forEach { if(!it.isDone) it.cancel(true) }
             val remaining=deadline-System.nanoTime()
             if(remaining<=0L) return null
-            val fallback=completion.submit(Callable {
+            val fallbackCompletion=ExecutorCompletionService<Pair<Long,Boolean>>(verifyPool)
+            val fallback=fallbackCompletion.submit(Callable {
                 val started=System.nanoTime()
                 val ok=probeInternationalTarget(p,mode,fallbackTarget)
                 Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
             })
-            futures.add(fallback)
-            val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: return null
+            val completed=fallbackCompletion.poll(remaining,TimeUnit.NANOSECONDS) ?: return null
             return try {
                 val result=completed.get()
                 if(result.second && !cancelled.get()) {
