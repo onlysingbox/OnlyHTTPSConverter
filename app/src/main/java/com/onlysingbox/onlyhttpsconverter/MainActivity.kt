@@ -508,7 +508,7 @@ class MainActivity : Activity() {
                             val key="$serviceKey|HTTPS|$domain"
                             if(completedSniChecks.contains(key)) continue
                             val metric=testSni(Proxy(base.host,base.port),domain)
-                            completedSniChecks.add(key)
+                            if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
                             if(metric!=null) sniFound["$serviceKey:$domain"]=SniResult(base.host,base.port,"HTTPS",domain,null,metric.first,metric.second)
                             updateSniProgress(generation,base,completedSniChecks.size)
                             if(sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}>=2) break
@@ -524,7 +524,7 @@ class MainActivity : Activity() {
                                 val key="$serviceKey|ALT|$port|$domain"
                                 if(completedSniChecks.contains(key)) continue
                                 val metric=testSni(Proxy(base.host,port),domain)
-                                completedSniChecks.add(key)
+                                if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
                                 if(metric!=null) sniFound["$serviceKey:$port:$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,port,metric.first,metric.second)
                                 updateSniProgress(generation,base,completedSniChecks.size)
                                 if(sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}>=2) break
@@ -540,7 +540,7 @@ class MainActivity : Activity() {
                                 val key="$serviceKey|CONNECT|$domain"
                                 if(completedSniChecks.contains(key)) continue
                                 val metric=testHttpConnectSni(base,domain)
-                                completedSniChecks.add(key)
+                                if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
                                 if(metric!=null) sniFound["$serviceKey:CONNECT:$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,null,metric.first,metric.second)
                                 updateSniProgress(generation,base,completedSniChecks.size)
                                 if(sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}>=2) break
