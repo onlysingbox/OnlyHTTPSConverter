@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     // Keep completed input proxies across Stop/Start so a resumed scan only processes unfinished entries.
     private val completedInputs = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var activeInputSignature: String = ""
+    @Volatile private var sniTargetSnapshot: List<ResultProxy> = emptyList()
     @Volatile private var scanGeneration: Int = 0
     @Volatile private var running = false
     @Volatile private var sniRunning = false
@@ -181,6 +182,7 @@ class MainActivity : Activity() {
         if(sniRunning) halt()
         sniFound.clear()
         completedSniChecks.clear()
+        sniTargetSnapshot=emptyList()
         drawRows()
         status.text="نتایج SNI و پیشرفت جست‌وجو پاک شدند؛ ورودی و نتایج تست اصلی حفظ شدند"
     }
@@ -195,7 +197,7 @@ class MainActivity : Activity() {
         if(::findSni.isInitialized)findSni.isEnabled=false
         input.text.clear()
         activeInputSignature = ""
-        found.clear(); sniFound.clear(); completedInputs.clear(); completedSniChecks.clear(); drawRows()
+        found.clear(); sniFound.clear(); completedInputs.clear(); completedSniChecks.clear(); sniTargetSnapshot=emptyList(); drawRows()
         status.text="ورودی و همه نتایج پاک شدند"
     }
 
@@ -262,11 +264,23 @@ class MainActivity : Activity() {
 
     private fun halt() {
         if(!running && !sniRunning)return
+        val stoppingSni=sniRunning
         scanGeneration++
         cancelled.set(true); running=false; sniRunning=false
         synchronized(jobs){jobs.forEach{it.cancel(true)};jobs.clear()}
         start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
-        status.text="بررسی متوقف شد. نتایج تأییدشده حفظ شدند."
+        if(stoppingSni) {
+            val targets=sniTargetSnapshot
+            val completedIps=targets.groupBy { it.host }.count { (_,services) ->
+                services.all { s -> completedSniChecks.contains(s.host+":"+s.port+":"+s.type+"|V2|DONE") }
+            }
+            val totalIps=targets.map { it.host }.distinct().size
+            val sniCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
+            status.text="SNI متوقف شد | IP: $completedIps/$totalIps | SNI: $sniCount | نتایج و پیشرفت حفظ شدند"
+            drawRows()
+        } else {
+            status.text="بررسی متوقف شد. نتایج تأییدشده حفظ شدند."
+        }
     }
 
     private fun finishScan() {
@@ -498,6 +512,7 @@ class MainActivity : Activity() {
         start.isEnabled=false
         stop.isEnabled=true
 
+        sniTargetSnapshot=targets
         val pending=targets.filter { base ->
             val serviceKey=base.host+":"+base.port+":"+base.type
             !completedSniChecks.contains("$serviceKey|V2|DONE")
@@ -733,7 +748,8 @@ class MainActivity : Activity() {
         // Remove extreme slow outliers relative to the median measured download speed.
         // Keep every SNI that passed the real connection and TLS checks.
         // Slow-but-working SNI entries must not disappear after the scan.
-        status.text="پایان جست‌وجوی SNI | همه نتایج تأییدشده حفظ شدند | تعداد نهایی: "+sniFound.size
+        val finalCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
+        status.text="پایان جست‌وجوی SNI | نتایج تأییدشده حفظ شدند | تعداد SNI: "+finalCount
         drawRows()
     }
 
