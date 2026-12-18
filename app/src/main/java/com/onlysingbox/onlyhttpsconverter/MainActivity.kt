@@ -599,16 +599,24 @@ class MainActivity : Activity() {
                                 base,candidates,serviceKey,targets,totalIps,totalServices,generation,"CONNECT"
                             )
 
-                            // Port New is exclusive to HTTP+SSL: validate each candidate as a real
-                            // TLS-wrapped HTTPS proxy (TLS to proxy, CONNECT, then inner TLS).
-                            // A merely open TCP port is not enough to convert the proxy to HTTPS.
-                            val alternatePorts=listOf(443,8443,9443,9002,1443).filter { it!=base.port }
+                            // Port New is exclusive to HTTP+SSL. Check the requested alternate
+                            // ports, then verify the HTTPS-proxy TLS handshake using more than one
+                            // SNI candidate. TCP-open alone must never be reported as a usable port.
+                            val alternatePorts=listOf(443,9443,8443,1443).filter { it!=base.port }
+                            val knownSnis=sniFound.values
+                                .filter { it.host==base.host && it.port==base.port && it.type=="HTTP+SSL" && it.sni.isNotBlank() }
+                                .map { it.sni }
+                            val portProbeSnis=(knownSnis + candidates.take(3) + listOf("www.cloudflare.com")).distinct()
                             val openPort=alternatePorts.firstOrNull { port ->
                                 if(cancelled.get() || generation!=scanGeneration) return@firstOrNull false
-                                try {
-                                    testSni(Proxy(base.host,port),"www.cloudflare.com") != null
-                                } catch (_:Exception) {
-                                    false
+                                if(!isTcpPortOpen(base.host,port)) return@firstOrNull false
+                                portProbeSnis.any { domain ->
+                                    if(cancelled.get() || generation!=scanGeneration) return@any false
+                                    try {
+                                        testSni(Proxy(base.host,port),domain) != null
+                                    } catch (_:Exception) {
+                                        false
+                                    }
                                 }
                             }
                             if(openPort!=null && !cancelled.get() && generation==scanGeneration) {
