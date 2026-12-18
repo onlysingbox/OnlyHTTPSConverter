@@ -290,7 +290,7 @@ class MainActivity : Activity() {
         drawRows()
     }
 
-    private fun normalizeInput(raw:String):String = raw.split(Regex("[\s,;]+")).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+    private fun normalizeInput(raw:String):String = raw.split(Regex("""[\s,;]+""")).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
 
     private fun parse(raw:String):Pair<List<Proxy>,Int> {
         val map=linkedMapOf<String,Proxy>(); var bad=0
@@ -460,7 +460,7 @@ class MainActivity : Activity() {
 
     private fun validateInternationalResponse(responseHeader:String,socket:Socket,target:InternationalTarget):Boolean {
         val status=responseHeader.lineSequence().firstOrNull().orEmpty()
-        if(!Regex("^HTTP/\\d(?:\.\\d)?\s+"+target.expectedCode+"(?:\s|$)").containsMatchIn(status)) return false
+        if(!Regex("""^HTTP/\d(?:\.\d)?\s+""" + target.expectedCode + """(?:\s|$)""").containsMatchIn(status)) return false
         if(target.expectedBody==null) return true
         val body=ByteArrayOutputStream()
         val buffer=ByteArray(128)
@@ -724,7 +724,7 @@ class MainActivity : Activity() {
             tls.getOutputStream().write(("GET /generate_204 HTTP/1.1\r\nHost: $domain\r\nUser-Agent: OnlyHTTPSConverter/1.4.13\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             tls.getOutputStream().flush()
             val response=header(tls)
-            if(!Regex("^HTTP/1\.[01] (?:200|204)(?:\s|$)",RegexOption.MULTILINE).containsMatchIn(response)) return null
+            if(!Regex("""^HTTP/1\.[01] (?:200|204)(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
             Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),1.0)
         } catch(_:Exception) { null }
         finally { try{tls?.close()}catch(_:Exception){}; try{raw?.close()}catch(_:Exception){} }
@@ -766,7 +766,7 @@ class MainActivity : Activity() {
     private fun connectTo(s:Socket,destination:String):Boolean {
         s.getOutputStream().write(("CONNECT $destination HTTP/1.1\r\nHost: $destination\r\nProxy-Connection: Keep-Alive\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
         s.getOutputStream().flush()
-        return Regex("^HTTP/\\d(?:\.\\d)?\s+200(?:\s|$)").containsMatchIn(header(s).lineSequence().firstOrNull().orEmpty())
+        return Regex("""^HTTP/\d(?:\.\d)?\s+200(?:\s|$)""").containsMatchIn(header(s).lineSequence().firstOrNull().orEmpty())
     }
 
     private fun finishSni() {
@@ -785,7 +785,7 @@ class MainActivity : Activity() {
     private fun get204(s:Socket):Boolean {
         s.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.3\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
         s.getOutputStream().flush()
-        return Regex("^HTTP/\\d(?:\.\\d)?\s+204(?:\s|$)").containsMatchIn(header(s).lineSequence().firstOrNull().orEmpty())
+        return Regex("""^HTTP/\d(?:\.\d)?\s+204(?:\s|$)""").containsMatchIn(header(s).lineSequence().firstOrNull().orEmpty())
     }
 
     private fun looseFactory():SSLSocketFactory {
