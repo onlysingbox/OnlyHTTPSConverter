@@ -524,7 +524,7 @@ class MainActivity : Activity() {
             while(received<futures.size && !cancelled.get() && generation==scanGeneration && foundDomains.size<2) {
                 val completed=try { completion.poll(250,TimeUnit.MILLISECONDS) } catch (_:InterruptedException) {
                     Thread.currentThread().interrupt()
-                    null
+                    break
                 } ?: continue
                 received++
                 val (domain,metric)=try { completed.get() } catch (_:Exception) { "" to null }
