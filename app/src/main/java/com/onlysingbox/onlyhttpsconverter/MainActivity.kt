@@ -723,7 +723,7 @@ class MainActivity : Activity() {
             // TLS handshake is the primary SNI signal. Do not assume every site
             // exposes the special /generate_204 endpoint.
             tls.startHandshake()
-            tls.getOutputStream().write(("GET / HTTP/1.1\r\nHost: $domain\r\nUser-Agent: OnlyHTTPSConverter/1.4.20\r\nAccept: */*\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+            tls.getOutputStream().write(("GET / HTTP/1.1\r\nHost: $domain\r\nUser-Agent: OnlyHTTPSConverter/1.5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             tls.getOutputStream().flush()
             val response=header(tls)
             if(!Regex("""^HTTP/1\.[01] [2-4]\d\d(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
@@ -752,7 +752,7 @@ class MainActivity : Activity() {
             inner.soTimeout=4500
             inner.startHandshake()
             inner.getOutputStream().write(
-                "GET /generate_204 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.4.20\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+                "GET /generate_204 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.5.0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
             )
             inner.getOutputStream().flush()
             val response=header(inner)
