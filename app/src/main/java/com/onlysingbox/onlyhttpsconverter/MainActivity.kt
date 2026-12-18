@@ -405,7 +405,7 @@ class MainActivity : Activity() {
         return try {
             raw=Socket()
             raw.connect(InetSocketAddress(p.host,p.port),3000)
-            raw.soTimeout=3000
+            raw.soTimeout=5000
             var transport:Socket=raw
 
             if(mode=="HTTPS") {
@@ -671,7 +671,7 @@ class MainActivity : Activity() {
             val started=System.nanoTime()
             raw=Socket()
             raw.connect(InetSocketAddress(base.host,proxyPort),2000)
-            raw.soTimeout=5000
+            raw.soTimeout=3000
             if(!connectTo(raw,"$domain:443")) return null
             tls=(SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(raw,domain,443,true) as SSLSocket
