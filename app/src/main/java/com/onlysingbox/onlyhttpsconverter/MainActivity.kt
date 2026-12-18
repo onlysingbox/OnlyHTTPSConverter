@@ -477,6 +477,7 @@ class MainActivity : Activity() {
 
     private fun beginSniSearch() {
         if(running || sniRunning)return
+        // Use only verified rows in the main results table, never raw input entries.
         val targets=found.values.filter{it.type=="HTTPS" || it.type=="HTTP+SSL"}
             .sortedBy{it.ping}.distinctBy{it.host+":"+it.port+":"+it.type}
         if(targets.isEmpty()) {
@@ -490,7 +491,9 @@ class MainActivity : Activity() {
         sniRunning=true
         findSni.isEnabled=false; start.isEnabled=false; stop.isEnabled=true
         val pending=targets.filter { base ->
-            sniFound.values.count { it.host==base.host && it.port==base.port && it.type==base.type } < 2
+            val serviceKey=base.host+":"+base.port+":"+base.type
+            val distinctCount=sniFound.values.filter{it.host==base.host && it.port==base.port && it.type==base.type}.distinctBy{it.sni}.size
+            distinctCount < 2 || (base.type=="HTTP+SSL" && !completedSniChecks.contains("$serviceKey|ALT_DONE"))
         }
         if(pending.isEmpty()) { finishSni(); return }
         val done=AtomicInteger(0)
@@ -509,52 +512,81 @@ class MainActivity : Activity() {
                             if(completedSniChecks.contains(key)) continue
                             val metric=testSni(Proxy(base.host,base.port),domain)
                             if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
-                            if(metric!=null) sniFound["$serviceKey:$domain"]=SniResult(base.host,base.port,"HTTPS",domain,null,metric.first,metric.second)
-                            updateSniProgress(generation,base,completedSniChecks.size)
-                            if(sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}>=2) break
+                            if(metric!=null && sniFound.values.none{it.host==base.host && it.port==base.port && it.type=="HTTPS" && it.sni.equals(domain,true)}) {
+                                sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTPS",domain,null,metric.first,metric.second)
+                            }
+                            updateSniProgress(generation,base,completedSniChecks.size,candidates.size)
+                            if(sniFound.values.filter{it.host==base.host && it.port==base.port && it.type==base.type}.distinctBy{it.sni}.size>=2) break
                         }
                     } else {
-                        // Test alternate TLS proxy ports first. Port New is populated only
-                        // after a real TLS handshake and successful tunneled HTTPS response.
-                        val alternatePorts=listOf(443,8443,2053,2083,2087,2096,9443,10443).filter{it!=base.port}
-                        for(port in alternatePorts) {
+                        // Discover SNI from the already-verified HTTP+SSL proxy result on Base IP:Base Port.
+                        for(domain in candidates) {
                             if(cancelled.get() || generation!=scanGeneration) break
-                            for(domain in candidates) {
-                                if(cancelled.get() || generation!=scanGeneration) break
-                                val key="$serviceKey|ALT|$port|$domain"
-                                if(completedSniChecks.contains(key)) continue
-                                val metric=testSni(Proxy(base.host,port),domain)
-                                if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
-                                if(metric!=null) sniFound["$serviceKey:$port:$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,port,metric.first,metric.second)
-                                updateSniProgress(generation,base,completedSniChecks.size)
-                                if(sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}>=2) break
+                            val key="$serviceKey|CONNECT|$domain"
+                            if(completedSniChecks.contains(key)) continue
+                            val metric=testHttpConnectSni(base,domain)
+                            if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
+                            if(metric!=null && sniFound.values.none{it.host==base.host && it.port==base.port && it.type=="HTTP+SSL" && it.sni.equals(domain,true)}) {
+                                sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,null,metric.first,metric.second)
                             }
-                            if(sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}>=2) break
+                            updateSniProgress(generation,base,completedSniChecks.size,candidates.size)
+                            if(sniFound.values.filter{it.host==base.host && it.port==base.port && it.type=="HTTP+SSL"}.distinctBy{it.sni}.size>=2) break
                         }
-                        // If fewer than two alternate-port results exist, complete the quota
-                        // through the original HTTP CONNECT proxy port.
-                        if(!cancelled.get() && generation==scanGeneration &&
-                            sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}<2) {
-                            for(domain in candidates) {
-                                if(cancelled.get() || generation!=scanGeneration) break
-                                val key="$serviceKey|CONNECT|$domain"
-                                if(completedSniChecks.contains(key)) continue
-                                val metric=testHttpConnectSni(base,domain)
-                                if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
-                                if(metric!=null) sniFound["$serviceKey:CONNECT:$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,null,metric.first,metric.second)
-                                updateSniProgress(generation,base,completedSniChecks.size)
-                                if(sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}>=2) break
+
+                        // Port New is a separate validation pass and never consumes the two-SNI quota.
+                        // A port is accepted only after TLS-to-proxy + SNI + CONNECT + real HTTPS response.
+                        val alternatePorts=listOf(443,8443,2053,2083,2087,2096,9443,10443).filter{it!=base.port}
+                        val knownSnis=sniFound.values.filter{it.host==base.host && it.port==base.port && it.type=="HTTP+SSL"}
+                            .distinctBy{it.sni}.map{it.sni}.toMutableList()
+
+                        if(knownSnis.isEmpty()) {
+                            outer@ for(port in alternatePorts) {
+                                for(domain in candidates) {
+                                    if(cancelled.get() || generation!=scanGeneration) break@outer
+                                    val key="$serviceKey|ALT|$port|$domain"
+                                    if(completedSniChecks.contains(key)) continue
+                                    val metric=testSni(Proxy(base.host,port),domain)
+                                    if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
+                                    if(metric!=null) {
+                                        if(sniFound.values.none{it.host==base.host && it.port==base.port && it.type=="HTTP+SSL" && it.sni.equals(domain,true)}) {
+                                            sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,port,metric.first,metric.second)
+                                            knownSnis.add(domain)
+                                        }
+                                    }
+                                    updateSniProgress(generation,base,completedSniChecks.size,candidates.size)
+                                    if(knownSnis.size>=2) break@outer
+                                }
+                            }
+                        } else {
+                            for(domain in knownSnis) {
+                                val entry=sniFound.entries.firstOrNull{it.value.host==base.host && it.value.port==base.port && it.value.type=="HTTP+SSL" && it.value.sni.equals(domain,true)} ?: continue
+                                if(entry.value.newPort!=null) continue
+                                var validPort:Int?=null
+                                for(port in alternatePorts) {
+                                    if(cancelled.get() || generation!=scanGeneration) break
+                                    val key="$serviceKey|ALT|$port|$domain"
+                                    if(completedSniChecks.contains(key)) continue
+                                    val metric=testSni(Proxy(base.host,port),domain)
+                                    if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add(key)
+                                    if(metric!=null) { validPort=port; break }
+                                }
+                                if(validPort!=null && !cancelled.get() && generation==scanGeneration) {
+                                    sniFound[entry.key]=entry.value.copy(newPort=validPort)
+                                }
+                                updateSniProgress(generation,base,completedSniChecks.size,candidates.size)
                             }
                         }
+                        if(!cancelled.get() && generation==scanGeneration) completedSniChecks.add("$serviceKey|ALT_DONE")
                     }
                 } catch(_:Exception) {
-                    // A failed proxy does not block the rest of the scan.
+                    // One failed endpoint must not block other verified services.
                 } finally {
                     val n=done.incrementAndGet()
                     runOnUiThread {
                         if(sniRunning && generation==scanGeneration) {
                             drawRows()
-                            status.text="جست‌وجوی SNI: $n / $total سرویس | SNI تأییدشده: \${sniFound.size} | برای ادامه دوباره دکمه SNI را بزن"
+                            val count=sniFound.values.filter{it.host==base.host && it.port==base.port && it.type==base.type}.distinctBy{it.sni}.size
+                            status.text="SNI | Base IP: ${base.host} | Base Port: ${base.port} | SNI Find Size: $count / 2 | سرویس: $n / $total"
                             if(n>=total) finishSni()
                         }
                     }
@@ -564,11 +596,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updateSniProgress(generation:Int,base:ResultProxy,checked:Int) {
+    private fun updateSniProgress(generation:Int,base:ResultProxy,checked:Int,totalCandidates:Int) {
         runOnUiThread {
             if(sniRunning && generation==scanGeneration) {
-                val count=sniFound.values.count{it.host==base.host && it.port==base.port && it.type==base.type}
-                status.text="جست‌وجوی SNI برای \${base.host}:\${base.port} | بررسی‌شده: $checked | نتیجه این سرویس: $count از 2 | کل نتایج: \${sniFound.size}"
+                val count=sniFound.values.filter{it.host==base.host && it.port==base.port && it.type==base.type}.distinctBy{it.sni}.size
+                status.text="SNI | Base IP: ${base.host} | Base Port: ${base.port} | بررسی کاندیدا: $checked / $totalCandidates | SNI Find Size: $count / 2"
                 drawRows()
             }
         }
