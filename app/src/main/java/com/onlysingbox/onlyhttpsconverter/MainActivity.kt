@@ -754,7 +754,7 @@ class MainActivity : Activity() {
             )
             inner.getOutputStream().flush()
             val response=header(inner)
-            if(!Regex("^HTTP/1\\\.[01] (?:200|204)(?:\\\s|$)",RegexOption.MULTILINE).containsMatchIn(response)) return null
+            if(!Regex("""^HTTP/1\.[01] (?:200|204)(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
             val ping=((System.nanoTime()-started)/1_000_000).coerceAtLeast(1)
             Pair(ping,1.0)
         } catch(_:Exception){null} finally {
