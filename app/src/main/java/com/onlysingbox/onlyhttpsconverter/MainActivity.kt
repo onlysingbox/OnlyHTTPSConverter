@@ -599,11 +599,17 @@ class MainActivity : Activity() {
                                 base,candidates,serviceKey,targets,totalIps,totalServices,generation,"CONNECT"
                             )
 
-                            // Port New: only check TCP-open on the four requested ports.
-                            val alternatePorts=listOf(443,9443,8443,1443).filter { it!=base.port }
+                            // Port New is exclusive to HTTP+SSL: validate each candidate as a real
+                            // TLS-wrapped HTTPS proxy (TLS to proxy, CONNECT, then inner TLS).
+                            // A merely open TCP port is not enough to convert the proxy to HTTPS.
+                            val alternatePorts=listOf(443,8443,9443,9002,1443).filter { it!=base.port }
                             val openPort=alternatePorts.firstOrNull { port ->
                                 if(cancelled.get() || generation!=scanGeneration) return@firstOrNull false
-                                isTcpPortOpen(base.host,port,1500)
+                                try {
+                                    testSni(Proxy(base.host,port),"www.cloudflare.com") != null
+                                } catch (_:Exception) {
+                                    false
+                                }
                             }
                             if(openPort!=null && !cancelled.get() && generation==scanGeneration) {
                                 val existingEntry=sniFound.entries.firstOrNull {
