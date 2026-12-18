@@ -276,7 +276,7 @@ class MainActivity : Activity() {
             }
             val totalIps=targets.map { it.host }.distinct().size
             val sniCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
-            status.text="SNI متوقف شد | IP: $completedIps/$totalIps | SNI: $sniCount | نتایج و پیشرفت حفظ شدند"
+            status.text="SNI متوقف شد | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | نتایج و پیشرفت حفظ شدند"
             drawRows()
         } else {
             status.text="بررسی متوقف شد. نتایج تأییدشده حفظ شدند."
@@ -529,7 +529,7 @@ class MainActivity : Activity() {
         val done=AtomicInteger(0)
         val totalServices=targets.size
 
-        status.text="شروع SNI | IP: 0/$totalIps | SNI: ${sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size}"
+        status.text="شروع SNI | پروکسی‌های تکمیل‌شده: 0/$totalIps | SNI: ${sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size}"
         val job=pool.submit {
             try {
                 for(base in pending) {
@@ -548,14 +548,15 @@ class MainActivity : Activity() {
                             val key="$serviceKey|V2|HTTPS|$domain"
                             if(completedSniChecks.contains(key)) continue
 
-                            val metric=testSni(Proxy(base.host,base.port),domain)
+                            // A single bad candidate must never terminate the complete SNI worker.
+                            val metric=try { testSni(Proxy(base.host,base.port),domain) } catch (_:Exception) { null }
                             if(cancelled.get() || generation!=scanGeneration) break
                             completedSniChecks.add(key)
                             if(metric!=null && foundDomains.none { it.equals(domain,true) }) {
                                 sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTPS",domain,null,metric.first,metric.second)
                                 foundDomains.add(domain)
                             }
-                            updateSniProgressV2(generation,base,targets,totalIps,totalServices)
+                            try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
                         }
                     } else {
                         // HTTP+SSL is a plain HTTP proxy. SNI is tested only after
@@ -565,14 +566,15 @@ class MainActivity : Activity() {
                             val key="$serviceKey|V2|CONNECT|$domain"
                             if(completedSniChecks.contains(key)) continue
 
-                            val metric=testHttpConnectSni(base,domain)
+                            // Isolate candidate failures so later SNI candidates still run.
+                            val metric=try { testHttpConnectSni(base,domain) } catch (_:Exception) { null }
                             if(cancelled.get() || generation!=scanGeneration) break
                             completedSniChecks.add(key)
                             if(metric!=null && foundDomains.none { it.equals(domain,true) }) {
                                 sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,null,metric.first,metric.second)
                                 foundDomains.add(domain)
                             }
-                            updateSniProgressV2(generation,base,targets,totalIps,totalServices)
+                            try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
                         }
 
                         // Port New: user requested only a TCP-open check on these four ports.
@@ -618,7 +620,7 @@ class MainActivity : Activity() {
                                 }
                             }
                             val sniCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
-                            status.text="متوقف/ناتمام | IP: $completedIps/$totalIps | SNI: $sniCount | سرویس: ${done.get()}/$totalServices"
+                            status.text="متوقف/ناتمام | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | سرویس: ${done.get()}/$totalServices"
                         }
                     }
                 }
@@ -645,7 +647,7 @@ class MainActivity : Activity() {
                 completedSniChecks.contains(s.host+":"+s.port+":"+s.type+"|V2|DONE")
             }
             val sniCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
-            status.text="SNI | IP: $completedIps/$totalIps | SNI: $sniCount | سرویس: $completedServices/$totalServices | فعلی: ${base.host}:${base.port} (${base.type})"
+            status.text="SNI | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | سرویس: $completedServices/$totalServices"
             drawRows()
         }
     }
