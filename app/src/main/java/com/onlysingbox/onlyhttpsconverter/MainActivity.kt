@@ -535,7 +535,7 @@ class MainActivity : Activity() {
 
                         // Port New is a separate validation pass and never consumes the two-SNI quota.
                         // A port is accepted only after TLS-to-proxy + SNI + CONNECT + real HTTPS response.
-                        val alternatePorts=listOf(443,8443,2053,2083,2087,2096,9443,10443).filter{it!=base.port}
+                        val alternatePorts=listOf(443,2053,2083,2087,2096,8443,2052,2086,2095,8080,8880,9443,10443).filter{it!=base.port}
                         val knownSnis=sniFound.values.filter{it.host==base.host && it.port==base.port && it.type=="HTTP+SSL"}
                             .distinctBy{it.sni}.map{it.sni}.toMutableList()
 
