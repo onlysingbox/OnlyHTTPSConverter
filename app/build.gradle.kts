@@ -10,8 +10,8 @@ android {
         applicationId = "com.onlysingbox.onlyhttpsconverter"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50
-        versionName = "1.4.17"
+        versionCode = 51
+        versionName = "1.4.18"
     }
     signingConfigs {
         create("release") {
