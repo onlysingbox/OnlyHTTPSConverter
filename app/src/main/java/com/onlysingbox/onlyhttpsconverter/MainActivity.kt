@@ -489,6 +489,60 @@ class MainActivity : Activity() {
     // Plain HTTP proxy: each target is requested using absolute-form HTTP.
     private fun testPlain(p:Proxy):Long? = verifyInternational(p,"HTTP")
 
+    private fun scanSniCandidatesParallel(
+        base: ResultProxy,
+        candidates: List<String>,
+        serviceKey: String,
+        targets: List<ResultProxy>,
+        totalIps: Int,
+        totalServices: Int,
+        generation: Int,
+        mode: String
+    ): Int {
+        val existing=sniFound.values
+            .filter { it.host==base.host && it.port==base.port && it.type==base.type }
+            .distinctBy { it.sni }
+        val foundDomains=existing.map { it.sni }.toMutableList()
+        val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
+        val remaining=candidates.filter { domain -> !completedSniChecks.contains(candidateKeyPrefix+domain) }
+
+        // Test up to four domains at once. This cuts serial network wait without
+        // flooding a mobile connection or launching every candidate simultaneously.
+        for(batch in remaining.chunked(4)) {
+            if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
+            val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
+            val futures=batch.map { domain ->
+                completion.submit(Callable {
+                    val metric=try {
+                        if(mode=="HTTPS") testSni(Proxy(base.host,base.port),domain)
+                        else testHttpConnectSni(base,domain)
+                    } catch (_:Exception) { null }
+                    domain to metric
+                })
+            }
+            var received=0
+            while(received<futures.size && !cancelled.get() && generation==scanGeneration && foundDomains.size<2) {
+                val completed=try { completion.poll(250,TimeUnit.MILLISECONDS) } catch (_:InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    null
+                } ?: continue
+                received++
+                val (domain,metric)=try { completed.get() } catch (_:Exception) { "" to null }
+                if(domain.isNotEmpty()) {
+                    completedSniChecks.add(candidateKeyPrefix+domain)
+                    if(metric!=null && foundDomains.none { it.equals(domain,true) }) {
+                        val type=if(mode=="HTTPS") "HTTPS" else "HTTP+SSL"
+                        sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,type,domain,null,metric.first,metric.second)
+                        foundDomains.add(domain)
+                    }
+                    try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
+                }
+            }
+            futures.forEach { if(!it.isDone) it.cancel(true) }
+        }
+        return foundDomains.size
+    }
+
     private fun beginSniSearch() {
         if(running || sniRunning)return
 
@@ -536,42 +590,15 @@ class MainActivity : Activity() {
                     var serviceCompleted=false
                     try {
                         val candidates=discoverSniCandidates(base.host)
-                        val serviceResults=sniFound.values
-                            .filter { it.host==base.host && it.port==base.port && it.type==base.type }
-                            .distinctBy { it.sni }
-                        val foundDomains=serviceResults.map { it.sni }.toMutableList()
-
                         if(base.type=="HTTPS") {
-                            for(domain in candidates) {
-                                if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
-                                val key="$serviceKey|V2|HTTPS|$domain"
-                                if(completedSniChecks.contains(key)) continue
-
-                                val metric=try { testSni(Proxy(base.host,base.port),domain) } catch (_:Exception) { null }
-                                if(cancelled.get() || generation!=scanGeneration) break
-                                completedSniChecks.add(key)
-                                if(metric!=null && foundDomains.none { it.equals(domain,true) }) {
-                                    sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTPS",domain,null,metric.first,metric.second)
-                                    foundDomains.add(domain)
-                                }
-                                try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
-                            }
+                            scanSniCandidatesParallel(
+                                base,candidates,serviceKey,targets,totalIps,totalServices,generation,"HTTPS"
+                            )
                         } else {
                             // HTTP+SSL is tested through HTTP CONNECT, not TLS-to-proxy.
-                            for(domain in candidates) {
-                                if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
-                                val key="$serviceKey|V2|CONNECT|$domain"
-                                if(completedSniChecks.contains(key)) continue
-
-                                val metric=try { testHttpConnectSni(base,domain) } catch (_:Exception) { null }
-                                if(cancelled.get() || generation!=scanGeneration) break
-                                completedSniChecks.add(key)
-                                if(metric!=null && foundDomains.none { it.equals(domain,true) }) {
-                                    sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,null,metric.first,metric.second)
-                                    foundDomains.add(domain)
-                                }
-                                try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
-                            }
+                            scanSniCandidatesParallel(
+                                base,candidates,serviceKey,targets,totalIps,totalServices,generation,"CONNECT"
+                            )
 
                             // Port New: only check TCP-open on the four requested ports.
                             val alternatePorts=listOf(443,9443,8443,1443).filter { it!=base.port }
@@ -704,35 +731,36 @@ class MainActivity : Activity() {
     }
 
     private fun testSni(p:Proxy,domain:String):Pair<Long,Double>? {
-        var outer:SSLSocket?=null; var inner:SSLSocket?=null
+        var outer:SSLSocket?=null
+        var inner:SSLSocket?=null
         return try {
             val started=System.nanoTime()
-            val raw=Socket(); raw.connect(InetSocketAddress(p.host,p.port),4000); raw.soTimeout=7000
+            val raw=Socket()
+            raw.connect(InetSocketAddress(p.host,p.port),2500)
+            raw.soTimeout=4000
             outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-            outer.soTimeout=7000
+            outer.soTimeout=4500
             val params=outer.sslParameters
             params.serverNames=listOf(SNIHostName(domain))
             outer.sslParameters=params
             outer.startHandshake()
-            if(!connectTo(outer,"speed.cloudflare.com:443"))return null
-            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
-            inner.soTimeout=7000; inner.startHandshake()
-            inner.getOutputStream().write("GET /__down?bytes=65536 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.3.3\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            if(!connectTo(outer,"speed.cloudflare.com:443")) return null
+            inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
+            inner.soTimeout=4500
+            inner.startHandshake()
+            inner.getOutputStream().write(
+                "GET /generate_204 HTTP/1.1\\r\\nHost: speed.cloudflare.com\\r\\nUser-Agent: OnlyHTTPSConverter/1.4.18\\r\\nConnection: close\\r\\n\\r\\n".toByteArray(StandardCharsets.US_ASCII)
+            )
             inner.getOutputStream().flush()
             val response=header(inner)
-            if(!Regex("^HTTP/1\\.[01] 200(?:\\s|$)",RegexOption.MULTILINE).containsMatchIn(response))return null
+            if(!Regex("^HTTP/1\\\\.[01] (?:200|204)(?:\\\\s|$)",RegexOption.MULTILINE).containsMatchIn(response)) return null
             val ping=((System.nanoTime()-started)/1_000_000).coerceAtLeast(1)
-            val bodyStart=System.nanoTime(); val buffer=ByteArray(8192); var total=0
-            while(total<65536 && !cancelled.get()) {
-                val n=inner.inputStream.read(buffer,0,minOf(buffer.size,65536-total))
-                if(n<0)break
-                total+=n
-            }
-            if(total<4096)return null
-            val seconds=((System.nanoTime()-bodyStart).coerceAtLeast(1))/1_000_000_000.0
-            val kbps=(total*8.0/seconds)/1000.0
-            Pair(ping,kbps)
-        } catch(_:Exception){null} finally {try{inner?.close()}catch(_:Exception){};try{outer?.close()}catch(_:Exception){}}
+            Pair(ping,1.0)
+        } catch(_:Exception){null} finally {
+            try{inner?.close()}catch(_:Exception){}
+            try{outer?.close()}catch(_:Exception){}
+        }
     }
 
     private fun connectTo(s:Socket,destination:String):Boolean {
