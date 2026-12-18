@@ -723,7 +723,7 @@ class MainActivity : Activity() {
             // TLS handshake is the primary SNI signal. Do not assume every site
             // exposes the special /generate_204 endpoint.
             tls.startHandshake()
-            tls.getOutputStream().write(("GET / HTTP/1.1\r\nHost: $domain\r\nUser-Agent: OnlyHTTPSConverter/1.4.19\r\nAccept: */*\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
+            tls.getOutputStream().write(("GET / HTTP/1.1\r\nHost: $domain\r\nUser-Agent: OnlyHTTPSConverter/1.4.20\r\nAccept: */*\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
             tls.getOutputStream().flush()
             val response=header(tls)
             if(!Regex("""^HTTP/1\.[01] [2-4]\d\d(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
@@ -748,15 +748,15 @@ class MainActivity : Activity() {
             outer.startHandshake()
             if(!connectTo(outer,"speed.cloudflare.com:443")) return null
             inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(outer,"connectivitycheck.gstatic.com",443,true) as SSLSocket
+                .createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
             inner.soTimeout=4500
             inner.startHandshake()
             inner.getOutputStream().write(
-                "GET /generate_204 HTTP/1.1\r\nHost: connectivitycheck.gstatic.com\r\nUser-Agent: OnlyHTTPSConverter/1.4.19\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+                "GET /generate_204 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.4.20\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
             )
             inner.getOutputStream().flush()
             val response=header(inner)
-            if(!Regex("""^HTTP/1\.[01] 204(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
+            if(!Regex("""^HTTP/1\.[01] (?:200|204)(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
             val ping=((System.nanoTime()-started)/1_000_000).coerceAtLeast(1)
             Pair(ping,1.0)
         } catch(_:Exception){null} finally {
