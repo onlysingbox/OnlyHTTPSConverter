@@ -575,43 +575,29 @@ class MainActivity : Activity() {
                             updateSniProgressV2(generation,base,targets,totalIps,totalServices)
                         }
 
-                        // Port New must follow the HTTP proxy flow: TCP to alternate
-                        // port -> HTTP CONNECT -> TLS with SNI -> real HTTPS response.
-                        val alternatePorts=listOf(443,2053,2083,2087,2096,8443,2052,2086,2095,8080,8880,9443,10443)
+                        // Port New: user requested only a TCP-open check on these four ports.
+                        // Do not require CONNECT, TLS, SNI or a complete HTTPS response.
+                        val alternatePorts=listOf(443,9443,8443,1443)
                             .filter { it!=base.port }
-                        val portSnis=if(foundDomains.isNotEmpty()) foundDomains.toList() else candidates
-                        outer@ for(domain in portSnis) {
-                            if(cancelled.get() || generation!=scanGeneration) break
-                            val existing=sniFound.entries.firstOrNull {
-                                it.value.host==base.host && it.value.port==base.port &&
-                                it.value.type=="HTTP+SSL" && it.value.sni.equals(domain,true)
-                            }
-                            if(existing?.value?.newPort!=null) continue
-
-                            for(port in alternatePorts) {
-                                if(cancelled.get() || generation!=scanGeneration) break@outer
-                                val key="$serviceKey|V2|ALT|$port|$domain"
-                                if(completedSniChecks.contains(key)) continue
-
-                                val metric=testHttpConnectSni(base,domain,port)
-                                if(cancelled.get() || generation!=scanGeneration) break@outer
-                                completedSniChecks.add(key)
-                                if(metric!=null) {
-                                    if(existing!=null) {
-                                        sniFound[existing.key]=existing.value.copy(newPort=port)
-                                    } else if(foundDomains.size<2) {
-                                        sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,"HTTP+SSL",domain,port,metric.first,metric.second)
-                                        foundDomains.add(domain)
-                                    }
-                                    break
-                                }
-                                updateSniProgressV2(generation,base,targets,totalIps,totalServices)
-                            }
-                            if(foundDomains.size>=2 && foundDomains.all { domain ->
-                                sniFound.values.any { it.host==base.host && it.port==base.port &&
-                                    it.type=="HTTP+SSL" && it.sni.equals(domain,true) && it.newPort!=null }
-                            }) break
+                        val openPort=alternatePorts.firstOrNull { port ->
+                            if(cancelled.get() || generation!=scanGeneration) return@firstOrNull false
+                            isTcpPortOpen(base.host,port,1500)
                         }
+                        if(openPort!=null && !cancelled.get() && generation==scanGeneration) {
+                            val existingEntry=sniFound.entries.firstOrNull {
+                                it.value.host==base.host && it.value.port==base.port &&
+                                it.value.type=="HTTP+SSL"
+                            }
+                            if(existingEntry!=null) {
+                                sniFound[existingEntry.key]=existingEntry.value.copy(newPort=openPort)
+                            } else {
+                                // Keep Port New visible even when no SNI domain was found.
+                                sniFound["$serviceKey|PORT"] = SniResult(
+                                    base.host,base.port,"HTTP+SSL","",openPort,0L,0.0
+                                )
+                            }
+                        }
+
                     }
 
                     if(!cancelled.get() && generation==scanGeneration) {
@@ -679,6 +665,17 @@ class MainActivity : Activity() {
 
     // Test an SNI through a plain HTTP proxy using CONNECT, which is the
     // correct path for entries classified as HTTP+SSL (not TLS-to-proxy).
+    private fun isTcpPortOpen(host:String,port:Int,timeoutMs:Int=1500):Boolean {
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host,port),timeoutMs)
+                true
+            }
+        } catch (_:Exception) {
+            false
+        }
+    }
+
     private fun testHttpConnectSni(base:ResultProxy,domain:String,proxyPort:Int=base.port):Pair<Long,Double>? {
         var raw:Socket?=null
         var tls:SSLSocket?=null
