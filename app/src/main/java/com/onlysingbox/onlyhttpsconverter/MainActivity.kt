@@ -506,9 +506,8 @@ class MainActivity : Activity() {
         val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
         val remaining=candidates.filter { domain -> !completedSniChecks.contains(candidateKeyPrefix+domain) }
 
-        // Test up to four domains at once. This cuts serial network wait without
-        // flooding a mobile connection or launching every candidate simultaneously.
-        for(batch in remaining.chunked(4)) {
+        // Test up to eight domains at once. Stop as soon as two SNI values pass TLS.
+        for(batch in remaining.chunked(8)) {
             if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
             val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
             val futures=batch.map { domain ->
@@ -712,7 +711,7 @@ class MainActivity : Activity() {
             val started=System.nanoTime()
             raw=Socket()
             raw.connect(InetSocketAddress(base.host,proxyPort),2000)
-            raw.soTimeout=3000
+            raw.soTimeout=3500
             if(!connectTo(raw,"$domain:443")) return null
             tls=(SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(raw,domain,443,true) as SSLSocket
@@ -720,28 +719,27 @@ class MainActivity : Activity() {
             val params=tls.sslParameters
             params.serverNames=listOf(SNIHostName(domain))
             tls.sslParameters=params
-            // TLS handshake is the primary SNI signal. Do not assume every site
-            // exposes the special /generate_204 endpoint.
+            // A completed TLS handshake is the SNI validation. Avoid an extra HTTP
+            // request: many valid hosts reject GET / or keep the response open.
             tls.startHandshake()
-            tls.getOutputStream().write(("GET / HTTP/1.1\r\nHost: $domain\r\nUser-Agent: OnlyHTTPSConverter/1.5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
-            tls.getOutputStream().flush()
-            val response=header(tls)
-            if(!Regex("""^HTTP/1\.[01] [2-4]\d\d(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
             Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),1.0)
         } catch(_:Exception) { null }
         finally { try{tls?.close()}catch(_:Exception){}; try{raw?.close()}catch(_:Exception){} }
     }
 
+    
+
     private fun testSni(p:Proxy,domain:String):Pair<Long,Double>? {
+        var raw:Socket?=null
         var outer:SSLSocket?=null
         var inner:SSLSocket?=null
         return try {
             val started=System.nanoTime()
-            val raw=Socket()
-            raw.connect(InetSocketAddress(p.host,p.port),2500)
-            raw.soTimeout=4000
+            raw=Socket()
+            raw.connect(InetSocketAddress(p.host,p.port),2000)
+            raw.soTimeout=3500
             outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-            outer.soTimeout=4500
+            outer.soTimeout=4000
             val params=outer.sslParameters
             params.serverNames=listOf(SNIHostName(domain))
             outer.sslParameters=params
@@ -749,21 +747,19 @@ class MainActivity : Activity() {
             if(!connectTo(outer,"speed.cloudflare.com:443")) return null
             inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
-            inner.soTimeout=4500
+            inner.soTimeout=4000
             inner.startHandshake()
-            inner.getOutputStream().write(
-                "GET /generate_204 HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: OnlyHTTPSConverter/1.5.0\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
-            )
-            inner.getOutputStream().flush()
-            val response=header(inner)
-            if(!Regex("""^HTTP/1\.[01] (?:200|204)(?:\s|$)""",RegexOption.MULTILINE).containsMatchIn(response)) return null
-            val ping=((System.nanoTime()-started)/1_000_000).coerceAtLeast(1)
-            Pair(ping,1.0)
-        } catch(_:Exception){null} finally {
+            // Verify the proxy tunnel and TLS path, not a particular HTTP status/body.
+            Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),1.0)
+        } catch(_:Exception) { null }
+        finally {
             try{inner?.close()}catch(_:Exception){}
             try{outer?.close()}catch(_:Exception){}
+            try{raw?.close()}catch(_:Exception){}
         }
     }
+
+    
 
     private fun connectTo(s:Socket,destination:String):Boolean {
         s.getOutputStream().write(("CONNECT $destination HTTP/1.1\r\nHost: $destination\r\nProxy-Connection: Keep-Alive\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
