@@ -128,7 +128,7 @@ class MainActivity : Activity() {
         val outputTitle=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         outputTitle.addView(smallClear("پاک", Color.rgb(204,55,75)) { clearMainOutput() },LinearLayout.LayoutParams(-2,d(27)).apply{marginEnd=d(6)})
         outputTitle.addView(TextView(this).apply { text="نتایج تست"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(25,112,75)); setPadding(d(3),0,d(3),d(6)) },LinearLayout.LayoutParams(0,-2,1f))
-        outputTitle.addView(TextView(this).apply { text="کپی همه IP:PORT"; textSize=10f; typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.CENTER; setTextColor(Color.WHITE); setPadding(d(10),d(6),d(10),d(6)); background=bg(Color.rgb(34,139,94),Color.rgb(24,112,75)); setOnClickListener {
+        outputTitle.addView(TextView(this).apply { text="کپی همه پروکسی‌ها"; textSize=10f; typeface=Typeface.DEFAULT_BOLD; gravity=Gravity.CENTER; setTextColor(Color.WHITE); setPadding(d(10),d(6),d(10),d(6)); background=bg(Color.rgb(34,139,94),Color.rgb(24,112,75)); setOnClickListener {
             val all=found.values.sortedBy{it.ping}.joinToString("\n"){proxyUri(it)}
             if(all.isBlank()) Toast.makeText(this@MainActivity,"هنوز خروجی‌ای برای کپی وجود ندارد",Toast.LENGTH_SHORT).show() else copyText(all)
         } },LinearLayout.LayoutParams(-2,d(32)))
@@ -900,7 +900,14 @@ class MainActivity : Activity() {
         }
     }
 
-    // Copy results as ready-to-paste proxy URIs. HTTP+SSL is an HTTP proxy\n    // that supports CONNECT, so it must use http://; only HTTPS proxy uses https://.\n    private fun proxyUri(r:ResultProxy):String {\n        val scheme=if(r.type=="HTTPS") "https" else "http"\n        return "$scheme://${r.host}:${r.port}"\n    }\n\n    private fun copyText(value:String) {
+    // Copy results as ready-to-paste proxy URIs. HTTP+SSL is an HTTP proxy
+    // that supports CONNECT, so it must use http://; only HTTPS proxy uses https://.
+    private fun proxyUri(r:ResultProxy):String {
+        val scheme = if (r.type == "HTTPS") "https" else "http"
+        return "$scheme://${r.host}:${r.port}"
+    }
+
+    private fun copyText(value:String) {
         val cb=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         cb.setPrimaryClip(ClipData.newPlainText("proxy",value))
         Toast.makeText(this,"نتیجه کپی شد",Toast.LENGTH_SHORT).show()
