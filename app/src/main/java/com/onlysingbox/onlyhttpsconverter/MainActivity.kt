@@ -563,7 +563,7 @@ class MainActivity : Activity() {
         newPort: Int? = null
     ): Int {
         val existing=sniFound.values
-            .filter { it.host==base.host && it.port==displayPort && it.type==resultType }
+            .filter { it.host==base.host && it.port==displayPort && it.type==resultType && it.sni.isNotBlank() }
             .distinctBy { it.sni }
         val foundDomains=existing.map { it.sni }.toMutableList()
         val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
