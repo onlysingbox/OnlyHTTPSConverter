@@ -174,7 +174,7 @@ class MainActivity : Activity() {
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
         sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
-        body.addView(TextView(this).apply { text="SNI فقط برای HTTPS جست‌وجو می‌شود و برای هر IP حداکثر دو نتیجه معتبر ثبت می‌شود. برای HTTP+SSL فقط پورت جایگزین سریع بررسی می‌شود؛ اگر پورت HTTPS معتبر پیدا نشود، Port New خالی می‌ماند."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
+        body.addView(TextView(this).apply { text="برای HTTPS مستقیماً SNI معتبر پیدا می‌شود. برای HTTP+SSL ابتدا چند پورت هم‌زمان بررسی می‌شود و پس از یافتن Port New، جست‌وجوی SNI روی همان پورت انجام می‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
         outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
     }
@@ -557,10 +557,13 @@ class MainActivity : Activity() {
         totalIps: Int,
         totalServices: Int,
         generation: Int,
-        mode: String
+        mode: String,
+        resultType: String = if(mode=="HTTPS") "HTTPS" else "HTTP+SSL",
+        displayPort: Int = base.port,
+        newPort: Int? = null
     ): Int {
         val existing=sniFound.values
-            .filter { it.host==base.host && it.port==base.port && it.type==base.type }
+            .filter { it.host==base.host && it.port==displayPort && it.type==resultType }
             .distinctBy { it.sni }
         val foundDomains=existing.map { it.sni }.toMutableList()
         val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
@@ -591,8 +594,9 @@ class MainActivity : Activity() {
                 if(domain.isNotEmpty()) {
                     completedSniChecks.add(candidateKeyPrefix+domain)
                     if(metric!=null && foundDomains.none { it.equals(domain,true) }) {
-                        val type=if(mode=="HTTPS") "HTTPS" else "HTTP+SSL"
-                        sniFound["$serviceKey|$domain"]=SniResult(base.host,base.port,type,domain,null,metric.first,metric.second)
+                        sniFound["$serviceKey|$domain"]=SniResult(
+                            base.host,displayPort,resultType,domain,newPort,metric.first,metric.second
+                        )
                         foundDomains.add(domain)
                     }
                     try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
@@ -651,24 +655,33 @@ class MainActivity : Activity() {
                     val serviceKey=base.host+":"+base.port+":"+base.type
                     var serviceCompleted=false
                     try {
-                        val candidates=discoverSniCandidates(base.host)
                         if(base.type=="HTTPS") {
+                            val candidates=discoverSniCandidates(base.host)
                             scanSniCandidatesParallel(
                                 base,candidates,serviceKey,targets,totalIps,totalServices,generation,"HTTPS"
                             )
                         } else {
-                            // HTTP+SSL gets no SNI discovery. Only look for an alternate
-                            // port that behaves like an HTTPS proxy, and report it in Port New.
+                            // HTTP+SSL: find a working HTTPS-proxy port first, then
+                            // immediately search SNI through that newly discovered port.
                             val openPort=findQuickHttpsPort(base,generation)
                             if(openPort!=null && !cancelled.get() && generation==scanGeneration) {
-                                val existingEntry=sniFound.entries.firstOrNull {
-                                    it.value.host==base.host && it.value.port==base.port && it.value.type=="HTTP+SSL"
-                                }
-                                if(existingEntry!=null) {
-                                    sniFound[existingEntry.key]=existingEntry.value.copy(newPort=openPort)
-                                } else {
-                                    sniFound["$serviceKey|PORT"] = SniResult(base.host,base.port,"HTTP+SSL","",openPort,0L,0.0)
-                                }
+                                sniFound["$serviceKey|PORT"] = SniResult(
+                                    base.host,base.port,"HTTP+SSL","",openPort,0L,0.0
+                                )
+                                val candidates=discoverSniCandidates(base.host)
+                                scanSniCandidatesParallel(
+                                    base.copy(port=openPort),
+                                    candidates,
+                                    serviceKey,
+                                    targets,
+                                    totalIps,
+                                    totalServices,
+                                    generation,
+                                    "HTTPS",
+                                    resultType="HTTP+SSL",
+                                    displayPort=base.port,
+                                    newPort=openPort
+                                )
                             }
                         }
                         serviceCompleted=!cancelled.get() && generation==scanGeneration
