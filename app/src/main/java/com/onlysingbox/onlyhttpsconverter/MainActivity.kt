@@ -449,14 +449,14 @@ class MainActivity : Activity() {
                     .createSocket(transport,target.host,443,true) as SSLSocket
                 inner.soTimeout=5000
                 inner.startHandshake()
-                val request="GET "+target.path+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/1.4.11\\r\\nAccept: */*\\r\\nConnection: close\\r\\n\\r\\n"
+                val request="GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
                 inner.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 inner.getOutputStream().flush()
                 val responseHeader=header(inner)
                 validateInternationalResponse(responseHeader,inner,target)
             } else {
                 val url="http://"+target.host+target.path
-                val request="GET "+url+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/1.4.11\\r\\nAccept: */*\\r\\nConnection: close\\r\\n\\r\\n"
+                val request="GET "+url+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
                 raw.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 raw.getOutputStream().flush()
                 val responseHeader=header(raw)
