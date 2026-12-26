@@ -391,9 +391,11 @@ class MainActivity : Activity() {
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
 
     private val internationalTargets = listOf(
-        InternationalTarget("www.gstatic.com","/generate_204",204),
-        InternationalTarget("cp.cloudflare.com","/generate_204",204),
-        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test")
+        // These endpoints return real response bodies. A CONNECT/TLS handshake or
+        // an empty 204 response is not enough to classify a proxy as working.
+        InternationalTarget("www.cloudflare.com","/cdn-cgi/trace",200,"ip="),
+        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
+        InternationalTarget("www.google.com","/robots.txt",200,"User-agent:")
     )
 
     // Google and Cloudflare are the primary checks. Microsoft is only a fallback
@@ -562,17 +564,23 @@ class MainActivity : Activity() {
         displayPort: Int = base.port,
         newPort: Int? = null
     ): Int {
-        val existing=sniFound.values
-            .filter { it.host==base.host && it.port==displayPort && it.type==resultType && it.sni.isNotBlank() }
-            .distinctBy { it.sni }
-        val foundDomains=existing.map { it.sni }.toMutableList()
+        // Keep only one SNI per IP. If multiple proxy services share an IP,
+        // the first eligible service (ordered by its verified proxy latency) owns it.
+        val otherIpResult=sniFound.values.firstOrNull {
+            it.host==base.host && it.sni.isNotBlank() &&
+                !(it.host==base.host && it.port==displayPort && it.type==resultType)
+        }
+        if(otherIpResult!=null) return 1
+
+        val resultKey="$serviceKey|BEST"
+        var best=sniFound[resultKey]?.takeIf { it.sni.isNotBlank() }
         val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
         val remaining=candidates.filter { domain -> !completedSniChecks.contains(candidateKeyPrefix+domain) }
 
-        // Scale SNI candidate checks with the other parallel stages; retain the same
-        // two-confirmed-SNI stopping rule and per-candidate TLS validation.
+        // Test every candidate in bounded parallel batches, then retain the
+        // lowest-latency verified SNI instead of stopping at the first two hits.
         for(batch in remaining.chunked(12)) {
-            if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
+            if(cancelled.get() || generation!=scanGeneration) break
             val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
             val futures=batch.map { domain ->
                 completion.submit(Callable {
@@ -584,7 +592,7 @@ class MainActivity : Activity() {
                 })
             }
             var received=0
-            while(received<futures.size && !cancelled.get() && generation==scanGeneration && foundDomains.size<2) {
+            while(received<futures.size && !cancelled.get() && generation==scanGeneration) {
                 val completed=try { completion.poll(250,TimeUnit.MILLISECONDS) } catch (_:InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
@@ -593,18 +601,20 @@ class MainActivity : Activity() {
                 val (domain,metric)=try { completed.get() } catch (_:Exception) { "" to null }
                 if(domain.isNotEmpty()) {
                     completedSniChecks.add(candidateKeyPrefix+domain)
-                    if(metric!=null && foundDomains.none { it.equals(domain,true) }) {
-                        sniFound["$serviceKey|$domain"]=SniResult(
-                            base.host,displayPort,resultType,domain,newPort,metric.first,metric.second
-                        )
-                        foundDomains.add(domain)
+                    if(metric!=null && (best==null || metric.first<best!!.ping)) {
+                        val measuredSpeed=1000.0/metric.first.coerceAtLeast(1).toDouble()
+                        best=SniResult(base.host,displayPort,resultType,domain,newPort,metric.first,measuredSpeed)
+                        // Replace any older SNI row for this IP, preserving at most one.
+                        sniFound.entries.removeIf { it.value.host==base.host && it.value.sni.isNotBlank() }
+                        sniFound.entries.removeIf { it.value.host==base.host && it.value.sni.isBlank() && it.value.type==resultType }
+                        sniFound[resultKey]=best!!
                     }
                     try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
                 }
             }
             futures.forEach { if(!it.isDone) it.cancel(true) }
         }
-        return foundDomains.size
+        return if(best!=null) 1 else 0
     }
 
     private fun beginSniSearch() {
@@ -655,6 +665,10 @@ class MainActivity : Activity() {
                     val serviceKey=base.host+":"+base.port+":"+base.type
                     var serviceCompleted=false
                     try {
+                        if(sniFound.values.any { it.host==base.host && it.sni.isNotBlank() }) {
+                            serviceCompleted=true
+                            continue
+                        }
                         if(base.type=="HTTPS") {
                             val candidates=discoverSniCandidates(base.host)
                             scanSniCandidatesParallel(
