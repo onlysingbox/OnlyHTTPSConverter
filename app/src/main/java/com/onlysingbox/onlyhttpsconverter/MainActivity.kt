@@ -174,7 +174,7 @@ class MainActivity : Activity() {
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
         sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
-        body.addView(TextView(this).apply { text="SNIهای ایرانی در اولویت هستند؛ چند دامنه خارجی فقط جایگزین‌اند. هر نتیجه باید روی همان پروکسی تست واقعی را بگذراند. HTTP معمولی بررسی نمی‌شود؛ حداکثر دو SNI برتر برای هر IP نمایش داده می‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
+        body.addView(TextView(this).apply { text="SNI فقط برای HTTPS جست‌وجو می‌شود و برای هر IP حداکثر دو نتیجه معتبر ثبت می‌شود. برای HTTP+SSL فقط پورت جایگزین سریع بررسی می‌شود؛ اگر پورت HTTPS معتبر پیدا نشود، Port New خالی می‌ماند."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
         outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
     }
@@ -659,16 +659,7 @@ class MainActivity : Activity() {
                         } else {
                             // HTTP+SSL gets no SNI discovery. Only look for an alternate
                             // port that behaves like an HTTPS proxy, and report it in Port New.
-                            val alternatePorts=listOf(443,9443,8443,1443).filter { it!=base.port }
-                            val openPort=alternatePorts.firstOrNull { port ->
-                                if(cancelled.get() || generation!=scanGeneration) return@firstOrNull false
-                                if(!isTcpPortOpen(base.host,port)) return@firstOrNull false
-                                try {
-                                    testSni(Proxy(base.host,port),"www.cloudflare.com") != null
-                                } catch (_:Exception) {
-                                    false
-                                }
-                            }
+                            val openPort=findQuickHttpsPort(base,generation)
                             if(openPort!=null && !cancelled.get() && generation==scanGeneration) {
                                 val existingEntry=sniFound.entries.firstOrNull {
                                     it.value.host==base.host && it.value.port==base.port && it.value.type=="HTTP+SSL"
@@ -793,17 +784,22 @@ class MainActivity : Activity() {
 
     
 
-    private fun testSni(p:Proxy,domain:String):Pair<Long,Double>? {
+    private fun testSni(
+        p:Proxy,
+        domain:String,
+        connectTimeoutMs:Int=1200,
+        readTimeoutMs:Int=2200
+    ):Pair<Long,Double>? {
         var raw:Socket?=null
         var outer:SSLSocket?=null
         var inner:SSLSocket?=null
         return try {
             val started=System.nanoTime()
             raw=Socket()
-            raw.connect(InetSocketAddress(p.host,p.port),2000)
-            raw.soTimeout=3500
+            raw.connect(InetSocketAddress(p.host,p.port),connectTimeoutMs)
+            raw.soTimeout=readTimeoutMs
             outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-            outer.soTimeout=4000
+            outer.soTimeout=readTimeoutMs
             val params=outer.sslParameters
             params.serverNames=listOf(SNIHostName(domain))
             outer.sslParameters=params
@@ -811,7 +807,7 @@ class MainActivity : Activity() {
             if(!connectTo(outer,"speed.cloudflare.com:443")) return null
             inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
-            inner.soTimeout=4000
+            inner.soTimeout=readTimeoutMs
             inner.startHandshake()
             // Verify the proxy tunnel and TLS path, not a particular HTTP status/body.
             Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),1.0)
@@ -821,6 +817,37 @@ class MainActivity : Activity() {
             try{outer?.close()}catch(_:Exception){}
             try{raw?.close()}catch(_:Exception){}
         }
+    }
+
+    // Test the four alternate ports concurrently and stop as soon as one
+    // completes the full TLS-proxy + CONNECT + inner-TLS validation.
+    // Short network deadlines and a bounded shared pool keep this scan responsive.
+    private fun findQuickHttpsPort(base:ResultProxy,generation:Int):Int? {
+        val ports=listOf(443,9443,8443,1443).filter { it!=base.port }
+        if(ports.isEmpty()) return null
+        val completion=ExecutorCompletionService<Int?>(probePool)
+        val futures=ports.map { port ->
+            completion.submit(Callable {
+                if(cancelled.get() || generation!=scanGeneration) null
+                else if(testSni(Proxy(base.host,port),"www.cloudflare.com",900,1600)!=null) port
+                else null
+            })
+        }
+        var received=0
+        try {
+            while(received<ports.size && !cancelled.get() && generation==scanGeneration) {
+                val completed=try { completion.poll(180,TimeUnit.MILLISECONDS) } catch (_:InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                } ?: continue
+                received++
+                val result=try { completed.get() } catch (_:Exception) { null }
+                if(result!=null) return result
+            }
+        } finally {
+            futures.forEach { if(!it.isDone) it.cancel(true) }
+        }
+        return null
     }
 
     
