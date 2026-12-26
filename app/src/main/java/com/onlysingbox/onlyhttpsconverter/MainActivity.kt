@@ -31,11 +31,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.*
 
 class MainActivity : Activity() {
-    // Keep every parallel stage scaled together (28 input workers : 84 protocol probes : 56 target verifications).
-    private val pool = Executors.newFixedThreadPool(28)
-    private val probePool = Executors.newFixedThreadPool(84)
-    // Separate pool keeps nested destination checks from starving protocol probes.
-    private val verifyPool = Executors.newFixedThreadPool(56)
+    // Bound nested network work to avoid exhausting Android threads and sockets on large lists.
+    // Eight proxies x three protocol checks x two primary targets = at most 48 target probes.
+    private val pool = Executors.newFixedThreadPool(8)
+    private val probePool = Executors.newFixedThreadPool(24)
+    private val verifyPool = Executors.newFixedThreadPool(48)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private lateinit var findSni: Button
 
     data class Proxy(val host: String, val port: Int)
+    private data class CheckBatch(val results: List<ResultProxy>, val complete: Boolean)
     data class ResultProxy(val host: String, val port: Int, val type: String, val ping: Long, val sni: String? = null, val speed: Double = 0.0)
     data class SniResult(val host:String,val port:Int,val type:String,val sni:String,val newPort:Int?,val ping:Long,val speed:Double)
 
@@ -172,11 +173,11 @@ class MainActivity : Activity() {
 
     private fun clearMainOutput() {
         if(running) halt()
+        // Clear only visible results; preserve completedInputs for resume.
         found.clear()
-        completedInputs.clear()
         drawRows()
         findSni.isEnabled=false
-        status.text="نتایج تست پاک شدند؛ ورودی برای تست دوباره حفظ شد"
+        status.text="خروجی پاک شد؛ پیشرفت تست حفظ شده است"
     }
 
     private fun clearSniOutput() {
@@ -239,13 +240,14 @@ class MainActivity : Activity() {
             val job=pool.submit {
                 try {
                     if(!cancelled.get()) {
-                        val results=checkAll(p, generation)
+                        val batch=checkAll(p, generation)
                         if(!cancelled.get() && generation == scanGeneration) {
-                            results.forEach { r ->
+                            batch.results.forEach { r ->
                                 found[p.host+":"+p.port+":"+r.type]=r
                             }
-                            // Mark even a fully checked proxy with no working protocol, so resume skips it.
-                            completedInputs.add(p.host+":"+p.port)
+                            // Only fully completed protocol sets are skipped on resume.
+                            // Incomplete/timed-out proxies remain pending and are retried.
+                            if(batch.complete) completedInputs.add(p.host+":"+p.port)
                         }
                     }
                 } finally {
@@ -310,12 +312,11 @@ class MainActivity : Activity() {
         return Pair(map.values.toList(),bad)
     }
 
-    private fun checkAll(p:Proxy, generation:Int):List<ResultProxy> {
-        if (cancelled.get() || generation != scanGeneration) return emptyList()
+    private fun checkAll(p:Proxy, generation:Int):CheckBatch {
+        if (cancelled.get() || generation != scanGeneration) return CheckBatch(emptyList(),false)
 
-        // Run all three protocol checks together and collect whichever finish before one shared
-        // deadline. This avoids three sequential 10-second waits while preserving each protocol's
-        // existing international-connectivity acceptance rules.
+        // Run all three protocol checks together. Bounded worker pools prevent resource exhaustion;
+        // incomplete branches are never marked as finished, so the next Start retries them.
         val completion=ExecutorCompletionService<Pair<String,Long?>>(probePool)
         val checks=listOf(
             "HTTPS" to Callable { testTlsProxy(p,null) },
@@ -328,7 +329,7 @@ class MainActivity : Activity() {
         }
 
         val results=mutableListOf<ResultProxy>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12)
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(11)
         var received=0
         try {
             while(received<futures.size && !cancelled.get() && generation==scanGeneration) {
@@ -341,10 +342,10 @@ class MainActivity : Activity() {
                     results.add(ResultProxy(p.host,p.port,type,ping))
                 }
             }
-            return results
+            return CheckBatch(results, received==futures.size && !cancelled.get() && generation==scanGeneration)
         } catch (_:InterruptedException) {
             Thread.currentThread().interrupt()
-            return emptyList()
+            return CheckBatch(results,false)
         } finally {
             if(cancelled.get() || generation!=scanGeneration || received<futures.size || Thread.currentThread().isInterrupted) {
                 futures.forEach { if(!it.isDone) it.cancel(true) }
@@ -522,7 +523,7 @@ class MainActivity : Activity() {
 
         // Scale SNI candidate checks with the other parallel stages; retain the same
         // two-confirmed-SNI stopping rule and per-candidate TLS validation.
-        for(batch in remaining.chunked(28)) {
+        for(batch in remaining.chunked(12)) {
             if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
             val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
             val futures=batch.map { domain ->
