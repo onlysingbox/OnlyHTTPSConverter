@@ -34,7 +34,9 @@ class MainActivity : Activity() {
     // Bound nested network work to avoid exhausting Android threads and sockets on large lists.
     // Twelve proxies x three protocol checks; bounded nested pools keep target probes controlled.
     private val pool = Executors.newFixedThreadPool(12)
-    private val probePool = Executors.newFixedThreadPool(36)
+    // SNI-only workers; the main proxy scan no longer nests a second 36-thread pool.
+    private val probePool = Executors.newFixedThreadPool(12)
+    // Two destination probes for each of the 12 active proxy workers.
     private val verifyPool = Executors.newFixedThreadPool(24)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
@@ -58,6 +60,8 @@ class MainActivity : Activity() {
 
     data class Proxy(val host: String, val port: Int)
     private data class CheckBatch(val results: List<ResultProxy>, val complete: Boolean)
+    private data class VerificationResult(val ping: Long?, val complete: Boolean)
+    private data class TargetProbe(val success: Boolean, val complete: Boolean)
     data class ResultProxy(val host: String, val port: Int, val type: String, val ping: Long, val sni: String? = null, val speed: Double = 0.0)
     data class SniResult(val host:String,val port:Int,val type:String,val sni:String,val newPort:Int?,val ping:Long,val speed:Double)
 
@@ -234,29 +238,39 @@ class MainActivity : Activity() {
         val generation = scanGeneration
         running=true; start.isEnabled=false; stop.isEnabled=true; findSni.isEnabled=false
         val done=AtomicInteger(0)
-        val count=AtomicInteger(found.size)
-        status.text="ادامه تست از محل توقف | باقی‌مانده: "+list.size+" از "+parsed.first.size+" | نتایج قبلی: "+found.size
-        list.forEach { p ->
+        val nextIndex=AtomicInteger(0)
+        status.text="شروع بررسی | باقی‌مانده: ${list.size} از ${parsed.first.size} | نتایج قبلی: ${found.size}"
+
+        // Keep only 12 worker tasks regardless of input size. Each worker pulls the
+        // next proxy when ready, preventing thousands of queued Futures on Android.
+        repeat(minOf(12,list.size)) {
             val job=pool.submit {
-                try {
-                    if(!cancelled.get()) {
-                        val batch=checkAll(p, generation)
-                        if(!cancelled.get() && generation == scanGeneration) {
+                while(!cancelled.get() && generation==scanGeneration) {
+                    val index=nextIndex.getAndIncrement()
+                    if(index>=list.size) break
+                    val p=list[index]
+                    try {
+                        val batch=checkAll(p,generation)
+                        if(!cancelled.get() && generation==scanGeneration) {
                             batch.results.forEach { r ->
                                 found[p.host+":"+p.port+":"+r.type]=r
                             }
-                            // Only fully completed protocol sets are skipped on resume.
-                            // Incomplete/timed-out proxies remain pending and are retried.
+                            // Only a fully completed check of all three protocols is skipped on resume.
                             if(batch.complete) completedInputs.add(p.host+":"+p.port)
                         }
-                    }
-                } finally {
-                    val n=done.incrementAndGet()
-                    runOnUiThread {
-                        if(running && generation == scanGeneration) {
-                            drawRows()
-                            status.text="ادامه بررسی: "+n+" / "+list.size+"    |    سالم: "+found.size+"    |    تکمیل‌شده: "+completedInputs.size+" / "+parsed.first.size+"    |    ورودی نامعتبر: "+parsed.second
-                            if(n==list.size) finishScan()
+                    } catch (_:Exception) {
+                        // One malformed or unreachable proxy must never terminate a scan worker.
+                    } finally {
+                        val n=done.incrementAndGet()
+                        // Throttle UI work. A huge list must not enqueue a redraw for every proxy.
+                        if(n%3==0 || n==list.size) {
+                            runOnUiThread {
+                                if(running && generation==scanGeneration) {
+                                    drawRows()
+                                    status.text="پردازش‌شده: $n / ${list.size} | بررسی کامل: ${completedInputs.size} / ${parsed.first.size} | سالم: ${found.size} | ناقص و قابل تلاش مجدد: ${parsed.first.size-completedInputs.size} | ورودی نامعتبر: ${parsed.second}"
+                                    if(n==list.size) finishScan(n,list.size,parsed.first.size)
+                                }
+                            }
                         }
                     }
                 }
@@ -286,10 +300,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun finishScan() {
+    private fun finishScan(processed:Int,totalAttempt:Int,totalInput:Int) {
         if(!running)return
         running=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
-        status.text="پایان تست | سرور سالم: "+found.size+" | مرتب‌شده بر اساس کمترین زمان پاسخ"
+        status.text="پایان تست | پردازش‌شده: $processed / $totalAttempt | بررسی کامل: ${completedInputs.size} / $totalInput | سالم: ${found.size} | ناقص و قابل تلاش مجدد: ${totalInput-completedInputs.size}"
         drawRows()
     }
 
@@ -313,44 +327,24 @@ class MainActivity : Activity() {
     }
 
     private fun checkAll(p:Proxy, generation:Int):CheckBatch {
-        if (cancelled.get() || generation != scanGeneration) return CheckBatch(emptyList(),false)
+        if(cancelled.get() || generation!=scanGeneration) return CheckBatch(emptyList(),false)
 
-        // Run all three protocol checks together. Bounded worker pools prevent resource exhaustion;
-        // incomplete branches are never marked as finished, so the next Start retries them.
-        val completion=ExecutorCompletionService<Pair<String,Long?>>(probePool)
-        val checks=listOf(
-            "HTTPS" to Callable { testTlsProxy(p,null) },
-            "HTTP+SSL" to Callable { testConnectSsl(p) },
-            "HTTP" to Callable { testPlain(p) }
-        )
-        val futures=mutableListOf<Future<Pair<String,Long?>>>()
-        checks.forEach { (type, task) ->
-            futures.add(completion.submit(Callable { type to task.call() }))
-        }
-
+        // Test each protocol independently. Destination checks inside each protocol
+        // remain parallel, but protocol branches no longer create 36 nested workers.
         val results=mutableListOf<ResultProxy>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(14)
-        var received=0
-        try {
-            while(received<futures.size && !cancelled.get() && generation==scanGeneration) {
-                val remaining=deadline-System.nanoTime()
-                if(remaining<=0L) break
-                val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
-                received++
-                val (type,ping)=try { completed.get() } catch (_:Exception) { "" to null }
-                if(ping!=null && type.isNotEmpty()) {
-                    results.add(ResultProxy(p.host,p.port,type,ping))
-                }
-            }
-            return CheckBatch(results, received==futures.size && !cancelled.get() && generation==scanGeneration)
-        } catch (_:InterruptedException) {
-            Thread.currentThread().interrupt()
-            return CheckBatch(results,false)
-        } finally {
-            if(cancelled.get() || generation!=scanGeneration || received<futures.size || Thread.currentThread().isInterrupted) {
-                futures.forEach { if(!it.isDone) it.cancel(true) }
-            }
+        var allComplete=true
+        val checks=listOf(
+            "HTTPS" to { testTlsProxy(p,null) },
+            "HTTP+SSL" to { testConnectSsl(p) },
+            "HTTP" to { testPlain(p) }
+        )
+        for((type,check) in checks) {
+            if(cancelled.get() || generation!=scanGeneration) return CheckBatch(results,false)
+            val outcome=try { check() } catch (_:Exception) { VerificationResult(null,false) }
+            if(outcome.ping!=null) results.add(ResultProxy(p.host,p.port,type,outcome.ping))
+            if(!outcome.complete) allComplete=false
         }
+        return CheckBatch(results,allComplete && !cancelled.get() && generation==scanGeneration)
     }
 
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
@@ -364,70 +358,73 @@ class MainActivity : Activity() {
     // Google and Cloudflare are the primary checks. Microsoft is only a fallback
     // when exactly one primary destination succeeds, so a Microsoft-only block
     // cannot reject a proxy that is reachable through both primary destinations.
-    private fun verifyInternational(p:Proxy, mode:String):Long? {
-        if(cancelled.get()) return null
+    private fun verifyInternational(p:Proxy, mode:String):VerificationResult {
+        if(cancelled.get()) return VerificationResult(null,false)
         val primaryTargets=internationalTargets.take(2)
         val fallbackTarget=internationalTargets[2]
-        val completion=ExecutorCompletionService<Pair<Long,Boolean>>(verifyPool)
-        val futures=mutableListOf<Future<Pair<Long,Boolean>>>()
-        val successful=mutableListOf<Long>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(9)
+        val completion=ExecutorCompletionService<Pair<Long,TargetProbe>>(verifyPool)
+        val futures=mutableListOf<Future<Pair<Long,TargetProbe>>>()
+        val outcomes=mutableListOf<Pair<Long,TargetProbe>>()
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12)
         var received=0
         try {
             primaryTargets.forEach { target ->
                 futures.add(completion.submit(Callable {
                     val started=System.nanoTime()
-                    val ok=probeInternationalTarget(p,mode,target)
-                    Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
+                    val probe=probeInternationalTarget(p,mode,target)
+                    Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),probe)
                 }))
             }
 
-            // Wait for both primary checks. Two successes are sufficient;
-            // otherwise Microsoft is consulted only if exactly one succeeded.
+            // Both primary destinations must finish before deciding whether fallback is needed.
             while(received<futures.size && !cancelled.get()) {
                 val remaining=deadline-System.nanoTime()
                 if(remaining<=0L) break
                 val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
                 received++
-                try {
-                    val result=completed.get()
-                    if(result.second) successful.add(result.first)
-                } catch(_:Exception) {}
+                try { outcomes.add(completed.get()) } catch(_:Exception) {
+                    outcomes.add(Pair(0L,TargetProbe(false,false)))
+                }
             }
 
-            if(cancelled.get()) return null
+            if(cancelled.get() || received<futures.size || outcomes.any { !it.second.complete }) {
+                return VerificationResult(null,false)
+            }
+
+            val successful=outcomes.filter { it.second.success }.map { it.first }
             if(successful.size>=2) {
-                return successful.take(2).average().toLong().coerceAtLeast(1)
+                return VerificationResult(successful.take(2).average().toLong().coerceAtLeast(1),true)
             }
-            if(successful.size!=1) return null
+            if(successful.isEmpty()) return VerificationResult(null,true)
 
-            // Do not let a late primary result be mistaken for Microsoft's fallback.
-            futures.forEach { if(!it.isDone) it.cancel(true) }
+            // Exactly one primary destination succeeded: require the Microsoft fallback too.
             val remaining=deadline-System.nanoTime()
-            if(remaining<=0L) return null
-            val fallbackCompletion=ExecutorCompletionService<Pair<Long,Boolean>>(verifyPool)
+            if(remaining<=0L) return VerificationResult(null,false)
+            val fallbackCompletion=ExecutorCompletionService<Pair<Long,TargetProbe>>(verifyPool)
             val fallback=fallbackCompletion.submit(Callable {
                 val started=System.nanoTime()
-                val ok=probeInternationalTarget(p,mode,fallbackTarget)
-                Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),ok)
+                val probe=probeInternationalTarget(p,mode,fallbackTarget)
+                Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),probe)
             })
             futures.add(fallback)
-            val completed=fallbackCompletion.poll(remaining,TimeUnit.NANOSECONDS) ?: return null
-            return try {
-                val result=completed.get()
-                if(result.second && !cancelled.get()) {
-                    ((successful.first()+result.first)/2).coerceAtLeast(1)
-                } else null
-            } catch(_:Exception) { null }
+            val completed=fallbackCompletion.poll(remaining,TimeUnit.NANOSECONDS)
+                ?: return VerificationResult(null,false)
+            val result=try { completed.get() } catch(_:Exception) {
+                return VerificationResult(null,false)
+            }
+            if(!result.second.complete) return VerificationResult(null,false)
+            return if(result.second.success) {
+                VerificationResult(((successful.first()+result.first)/2).coerceAtLeast(1),true)
+            } else VerificationResult(null,true)
         } catch(_:InterruptedException) {
             Thread.currentThread().interrupt()
-            return null
+            return VerificationResult(null,false)
         } finally {
             futures.forEach { if(!it.isDone) it.cancel(true) }
         }
     }
 
-    private fun probeInternationalTarget(p:Proxy,mode:String,target:InternationalTarget):Boolean {
+    private fun probeInternationalTarget(p:Proxy,mode:String,target:InternationalTarget):TargetProbe {
         var raw:Socket?=null
         var outer:SSLSocket?=null
         var inner:SSLSocket?=null
@@ -441,32 +438,39 @@ class MainActivity : Activity() {
                 outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
                 outer.soTimeout=5000
                 outer.startHandshake()
-                if(!connectTo(outer,target.host+":443")) return false
+                if(!connectTo(outer,target.host+":443")) return TargetProbe(false,true)
                 transport=outer
             } else if(mode=="HTTP+SSL") {
-                if(!connectTo(raw,target.host+":443")) return false
+                if(!connectTo(raw,target.host+":443")) return TargetProbe(false,true)
             }
 
-            if(mode!="HTTP") {
+            val valid=if(mode!="HTTP") {
                 inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
                     .createSocket(transport,target.host,443,true) as SSLSocket
                 inner.soTimeout=5000
                 inner.startHandshake()
-                val request="GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+                val request="GET "+target.path+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/1.4.11\\r\\nAccept: */*\\r\\nConnection: close\\r\\n\\r\\n"
                 inner.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 inner.getOutputStream().flush()
                 val responseHeader=header(inner)
                 validateInternationalResponse(responseHeader,inner,target)
             } else {
                 val url="http://"+target.host+target.path
-                val request="GET "+url+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+                val request="GET "+url+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/1.4.11\\r\\nAccept: */*\\r\\nConnection: close\\r\\n\\r\\n"
                 raw.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 raw.getOutputStream().flush()
                 val responseHeader=header(raw)
                 validateInternationalResponse(responseHeader,raw,target)
             }
-        } catch(_:Exception) { false }
-        finally {
+            TargetProbe(valid,!cancelled.get())
+        } catch(_:java.net.SocketTimeoutException) {
+            TargetProbe(false,false)
+        } catch(_:InterruptedException) {
+            Thread.currentThread().interrupt()
+            TargetProbe(false,false)
+        } catch(_:Exception) {
+            TargetProbe(false,!cancelled.get())
+        } finally {
             try{inner?.close()}catch(_:Exception){}
             try{outer?.close()}catch(_:Exception){}
             try{raw?.close()}catch(_:Exception){}
@@ -496,13 +500,13 @@ class MainActivity : Activity() {
     }
 
     // HTTPS proxy: TLS to the proxy, CONNECT to each destination, then verified TLS to that destination.
-    private fun testTlsProxy(p:Proxy,sni:String?):Long? = verifyInternational(p,"HTTPS")
+    private fun testTlsProxy(p:Proxy,sni:String?):VerificationResult = verifyInternational(p,"HTTPS")
 
     // Plain HTTP proxy using CONNECT followed by verified TLS to each international destination.
-    private fun testConnectSsl(p:Proxy):Long? = verifyInternational(p,"HTTP+SSL")
+    private fun testConnectSsl(p:Proxy):VerificationResult = verifyInternational(p,"HTTP+SSL")
 
     // Plain HTTP proxy: each target is requested using absolute-form HTTP.
-    private fun testPlain(p:Proxy):Long? = verifyInternational(p,"HTTP")
+    private fun testPlain(p:Proxy):VerificationResult = verifyInternational(p,"HTTP")
 
     private fun scanSniCandidatesParallel(
         base: ResultProxy,
