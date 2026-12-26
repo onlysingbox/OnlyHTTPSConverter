@@ -365,7 +365,7 @@ class MainActivity : Activity() {
         val completion=ExecutorCompletionService<Pair<Long,TargetProbe>>(verifyPool)
         val futures=mutableListOf<Future<Pair<Long,TargetProbe>>>()
         val outcomes=mutableListOf<Pair<Long,TargetProbe>>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12)
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(18)
         var received=0
         try {
             primaryTargets.forEach { target ->
