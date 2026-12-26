@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     @Volatile private var sniRunning = false
     private lateinit var input: EditText
     private lateinit var status: TextView
+    private lateinit var sniStatus: TextView
     private lateinit var rows: LinearLayout
     private lateinit var sniRows: LinearLayout
     private lateinit var start: Button
@@ -151,7 +152,15 @@ class MainActivity : Activity() {
         outputCard.addView(scroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(outputCard,lp())
         findSni = btn("پیدا کردن SNI", Color.rgb(126,72,190)) { beginSniSearch() }.apply { isEnabled=false }
-        body.addView(findSni,lp().apply { topMargin=d(9); bottomMargin=d(7) })
+        body.addView(findSni,lp().apply { topMargin=d(9); bottomMargin=d(4) })
+        sniStatus = TextView(this).apply {
+            text = "آماده جست‌وجوی SNI"
+            textSize = 11f
+            setTextColor(Color.rgb(99,54,151))
+            setPadding(d(10),d(8),d(10),d(8))
+            background = bg(Color.rgb(250,246,255),Color.rgb(190,164,224))
+        }
+        body.addView(sniStatus,lp().apply { bottomMargin=d(7) })
         val sniCard = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(d(8),d(8),d(8),d(8)); background=bg(Color.rgb(243,235,255),Color.rgb(166,128,220)) }
         val sniTitle=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
         sniTitle.addView(smallClear("پاک", Color.rgb(126,72,190)) { clearSniOutput() },LinearLayout.LayoutParams(-2,d(27)).apply{marginEnd=d(6)})
@@ -191,7 +200,7 @@ class MainActivity : Activity() {
         completedSniChecks.clear()
         sniTargetSnapshot=emptyList()
         drawRows()
-        status.text="نتایج SNI و پیشرفت جست‌وجو پاک شدند؛ ورودی و نتایج تست اصلی حفظ شدند"
+        sniStatus.text="نتایج SNI و پیشرفت جست‌وجو پاک شدند"
     }
 
     private fun clearAll() {
@@ -230,7 +239,7 @@ class MainActivity : Activity() {
             start.isEnabled=true
             stop.isEnabled=false
             findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
-            status.text="کل: ${parsed.first.size} | باقی‌مانده: 0 | سالم: ${found.size}"
+            status.text=mainProgressText(parsed.first.size)
             drawRows()
             return
         }
@@ -240,7 +249,7 @@ class MainActivity : Activity() {
         running=true; start.isEnabled=false; stop.isEnabled=true; findSni.isEnabled=false
         val done=AtomicInteger(0)
         val nextIndex=AtomicInteger(0)
-        status.text="کل: ${parsed.first.size} | باقی‌مانده: ${parsed.first.size-completedInputs.size} | سالم: ${found.size}"
+        status.text=mainProgressText(parsed.first.size)
 
         // Keep only 12 worker tasks regardless of input size. Each worker pulls the
         // next proxy when ready, preventing thousands of queued Futures on Android.
@@ -257,18 +266,21 @@ class MainActivity : Activity() {
                                 found[p.host+":"+p.port+":"+r.type]=r
                             }
                             // Each proxy gets one pass only. Do not automatically retry slow or timed-out branches.
-                            completedInputs.add(p.host+":"+p.port)
                         }
                     } catch (_:Exception) {
                         // One malformed or unreachable proxy must never terminate a scan worker.
                     } finally {
+                        // A proxy is counted as tested after its single pass, even if a branch throws.
+                        if(!cancelled.get() && generation==scanGeneration) {
+                            completedInputs.add(p.host+":"+p.port)
+                        }
                         val n=done.incrementAndGet()
                         // Throttle UI work. A huge list must not enqueue a redraw for every proxy.
                         if(n%3==0 || n==list.size) {
                             runOnUiThread {
                                 if(running && generation==scanGeneration) {
                                     drawRows()
-                                    status.text="کل: ${parsed.first.size} | باقی‌مانده: ${parsed.first.size-completedInputs.size} | سالم: ${found.size}"
+                                    status.text=mainProgressText(parsed.first.size)
                                     if(n==list.size) finishScan(n,list.size,parsed.first.size)
                                 }
                             }
@@ -294,18 +306,24 @@ class MainActivity : Activity() {
             }
             val totalIps=targets.map { it.host }.distinct().size
             val sniCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
-            status.text="SNI متوقف شد | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | نتایج و پیشرفت حفظ شدند"
+            sniStatus.text="SNI متوقف شد | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | نتایج و پیشرفت حفظ شدند"
             drawRows()
         } else {
-            status.text="بررسی متوقف شد. نتایج تأییدشده حفظ شدند."
+            status.text=mainProgressText(parse(input.text.toString()).first.size) + " | متوقف شد"
         }
     }
 
     private fun finishScan(processed:Int,totalAttempt:Int,totalInput:Int) {
         if(!running)return
         running=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
-        status.text="کل: $totalInput | باقی‌مانده: ${totalInput-completedInputs.size} | سالم: ${found.size}"
+        status.text=mainProgressText(totalInput)
         drawRows()
+    }
+
+    private fun mainProgressText(total:Int):String {
+        val tested=completedInputs.size.coerceAtMost(total)
+        val remaining=(total-tested).coerceAtLeast(0)
+        return "تعداد کل: $total | تست‌شده: $tested | باقی‌مانده: $remaining | سالم: ${found.size}"
     }
 
     private fun normalizeInput(raw:String):String = raw.split(Regex("""[\s,;]+""")).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
@@ -622,7 +640,7 @@ class MainActivity : Activity() {
         val done=AtomicInteger(0)
         val totalServices=targets.size
 
-        status.text="شروع SNI | پروکسی‌های تکمیل‌شده: 0/$totalIps | SNI: ${sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size}"
+        sniStatus.text="شروع SNI | پروکسی‌های تکمیل‌شده: 0/$totalIps | SNI: ${sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size}"
         val job=pool.submit {
             try {
                 for(base in pending) {
@@ -703,7 +721,7 @@ class MainActivity : Activity() {
                                 }
                             }
                             val sniCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
-                            status.text="جست‌وجو ناتمام ماند؛ برای ادامه دوباره SNI را بزن | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | سرویس: ${done.get()}/$totalServices"
+                            sniStatus.text="جست‌وجو ناتمام ماند؛ برای ادامه دوباره SNI را بزن | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | سرویس: ${done.get()}/$totalServices"
                         }
                     }
                 }
@@ -730,7 +748,7 @@ class MainActivity : Activity() {
                 completedSniChecks.contains(s.host+":"+s.port+":"+s.type+"|V2|DONE")
             }
             val sniCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
-            status.text="SNI | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | سرویس: $completedServices/$totalServices"
+            sniStatus.text="SNI | پروکسی‌های تکمیل‌شده: $completedIps/$totalIps | SNI: $sniCount | سرویس: $completedServices/$totalServices"
             drawRows()
         }
     }
@@ -831,7 +849,7 @@ class MainActivity : Activity() {
         // Keep every SNI that passed the real connection and TLS checks.
         // Slow-but-working SNI entries must not disappear after the scan.
         val finalCount=sniFound.values.distinctBy { it.host+":"+it.port+":"+it.type+":"+it.sni }.size
-        status.text="پایان جست‌وجوی SNI | نتایج تأییدشده حفظ شدند | تعداد SNI: "+finalCount
+        sniStatus.text="پایان جست‌وجوی SNI | نتایج تأییدشده حفظ شدند | تعداد SNI: "+finalCount
         drawRows()
     }
 
