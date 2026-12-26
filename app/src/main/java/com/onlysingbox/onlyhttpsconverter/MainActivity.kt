@@ -31,10 +31,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.*
 
 class MainActivity : Activity() {
-    private val pool = Executors.newFixedThreadPool(8)
-    private val probePool = Executors.newFixedThreadPool(24)
+    private val pool = Executors.newFixedThreadPool(12)
+    private val probePool = Executors.newFixedThreadPool(36)
     // Separate bounded pool prevents nested parallel verification from starving protocol probes.
-    private val verifyPool = Executors.newFixedThreadPool(18)
+    private val verifyPool = Executors.newFixedThreadPool(24)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
@@ -506,8 +506,8 @@ class MainActivity : Activity() {
         val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
         val remaining=candidates.filter { domain -> !completedSniChecks.contains(candidateKeyPrefix+domain) }
 
-        // Test up to eight domains at once. Stop as soon as two SNI values pass TLS.
-        for(batch in remaining.chunked(8)) {
+        // Test up to twelve domains at once. Stop as soon as two SNI values pass TLS.
+        for(batch in remaining.chunked(12)) {
             if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
             val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
             val futures=batch.map { domain ->
