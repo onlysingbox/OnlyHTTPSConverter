@@ -31,13 +31,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.*
 
 class MainActivity : Activity() {
-    // Bound nested network work to avoid exhausting Android threads and sockets on large lists.
-    // Twelve proxies x three protocol checks; bounded nested pools keep target probes controlled.
-    private val pool = Executors.newFixedThreadPool(12)
-    // SNI-only workers; the main proxy scan no longer nests a second 36-thread pool.
+    // 18 input proxies are processed concurrently. Each proxy launches all three
+    // protocol checks together; target probes use a separate bounded pool.
+    private val pool = Executors.newFixedThreadPool(18)
+    private val protocolPool = Executors.newFixedThreadPool(54)
+    // Bounded network probes: two primary destinations per active protocol branch.
+    private val verifyPool = Executors.newFixedThreadPool(36)
+    // SNI-only workers remain separate from the main scan.
     private val probePool = Executors.newFixedThreadPool(12)
-    // Two destination probes for each of the 12 active proxy workers.
-    private val verifyPool = Executors.newFixedThreadPool(24)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
@@ -229,7 +230,7 @@ class MainActivity : Activity() {
             start.isEnabled=true
             stop.isEnabled=false
             findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
-            status.text="همه سرورها قبلاً بررسی شده‌اند | سالم: "+found.size+" | برای بررسی مجدد، ورودی را پاک و دوباره وارد کن"
+            status.text="کل: ${parsed.first.size} | باقی‌مانده: 0 | سالم: ${found.size}"
             drawRows()
             return
         }
@@ -239,7 +240,7 @@ class MainActivity : Activity() {
         running=true; start.isEnabled=false; stop.isEnabled=true; findSni.isEnabled=false
         val done=AtomicInteger(0)
         val nextIndex=AtomicInteger(0)
-        status.text="شروع بررسی | باقی‌مانده: ${list.size} از ${parsed.first.size} | نتایج قبلی: ${found.size}"
+        status.text="کل: ${parsed.first.size} | باقی‌مانده: ${parsed.first.size-completedInputs.size} | سالم: ${found.size}"
 
         // Keep only 12 worker tasks regardless of input size. Each worker pulls the
         // next proxy when ready, preventing thousands of queued Futures on Android.
@@ -255,8 +256,8 @@ class MainActivity : Activity() {
                             batch.results.forEach { r ->
                                 found[p.host+":"+p.port+":"+r.type]=r
                             }
-                            // Only a fully completed check of all three protocols is skipped on resume.
-                            if(batch.complete) completedInputs.add(p.host+":"+p.port)
+                            // Each proxy gets one pass only. Do not automatically retry slow or timed-out branches.
+                            completedInputs.add(p.host+":"+p.port)
                         }
                     } catch (_:Exception) {
                         // One malformed or unreachable proxy must never terminate a scan worker.
@@ -267,7 +268,7 @@ class MainActivity : Activity() {
                             runOnUiThread {
                                 if(running && generation==scanGeneration) {
                                     drawRows()
-                                    status.text="پردازش‌شده: $n / ${list.size} | بررسی کامل: ${completedInputs.size} / ${parsed.first.size} | سالم: ${found.size} | ناقص و قابل تلاش مجدد: ${parsed.first.size-completedInputs.size} | ورودی نامعتبر: ${parsed.second}"
+                                    status.text="کل: ${parsed.first.size} | باقی‌مانده: ${parsed.first.size-completedInputs.size} | سالم: ${found.size}"
                                     if(n==list.size) finishScan(n,list.size,parsed.first.size)
                                 }
                             }
@@ -303,7 +304,7 @@ class MainActivity : Activity() {
     private fun finishScan(processed:Int,totalAttempt:Int,totalInput:Int) {
         if(!running)return
         running=false; start.isEnabled=true; stop.isEnabled=false; findSni.isEnabled=found.values.any{it.type=="HTTPS" || it.type=="HTTP+SSL"}
-        status.text="پایان تست | پردازش‌شده: $processed / $totalAttempt | بررسی کامل: ${completedInputs.size} / $totalInput | سالم: ${found.size} | ناقص و قابل تلاش مجدد: ${totalInput-completedInputs.size}"
+        status.text="کل: $totalInput | باقی‌مانده: ${totalInput-completedInputs.size} | سالم: ${found.size}"
         drawRows()
     }
 
@@ -329,22 +330,44 @@ class MainActivity : Activity() {
     private fun checkAll(p:Proxy, generation:Int):CheckBatch {
         if(cancelled.get() || generation!=scanGeneration) return CheckBatch(emptyList(),false)
 
-        // Test each protocol independently. Destination checks inside each protocol
-        // remain parallel, but protocol branches no longer create 36 nested workers.
-        val results=mutableListOf<ResultProxy>()
-        var allComplete=true
+        // Run HTTP, HTTPS and HTTP+SSL at the same time for this proxy.
+        // Each branch independently checks the same international destinations.
         val checks=listOf(
             "HTTPS" to { testTlsProxy(p,null) },
             "HTTP+SSL" to { testConnectSsl(p) },
             "HTTP" to { testPlain(p) }
         )
-        for((type,check) in checks) {
-            if(cancelled.get() || generation!=scanGeneration) return CheckBatch(results,false)
-            val outcome=try { check() } catch (_:Exception) { VerificationResult(null,false) }
-            if(outcome.ping!=null) results.add(ResultProxy(p.host,p.port,type,outcome.ping))
-            if(!outcome.complete) allComplete=false
+        val completion=ExecutorCompletionService<Pair<String,VerificationResult>>(protocolPool)
+        val futures=mutableListOf<Future<Pair<String,VerificationResult>>>()
+        val results=mutableListOf<ResultProxy>()
+        var received=0
+        var allComplete=true
+        try {
+            checks.forEach { (type,check) ->
+                futures.add(completion.submit(Callable {
+                    val outcome=try { check() } catch (_:Exception) {
+                        VerificationResult(null,false)
+                    }
+                    type to outcome
+                }))
+            }
+            while(received<checks.size && !cancelled.get() && generation==scanGeneration) {
+                val completed=completion.take()
+                received++
+                val (type,outcome)=completed.get()
+                if(outcome.ping!=null) results.add(ResultProxy(p.host,p.port,type,outcome.ping))
+                if(!outcome.complete) allComplete=false
+            }
+        } catch (_:InterruptedException) {
+            Thread.currentThread().interrupt()
+            allComplete=false
+        } catch (_:Exception) {
+            allComplete=false
+        } finally {
+            futures.forEach { if(!it.isDone) it.cancel(true) }
         }
-        return CheckBatch(results,allComplete && !cancelled.get() && generation==scanGeneration)
+        return CheckBatch(results,allComplete && received==checks.size &&
+            !cancelled.get() && generation==scanGeneration)
     }
 
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
@@ -940,5 +963,5 @@ class MainActivity : Activity() {
     private fun bg(fill:Int,stroke:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=d(12).toFloat();setStroke(d(1),stroke)}
     private fun lp()=LinearLayout.LayoutParams(-1,-2)
     private fun d(v:Int)=(v*resources.displayMetrics.density).toInt()
-    override fun onDestroy(){cancelled.set(true);synchronized(jobs){jobs.forEach{it.cancel(true)}};pool.shutdownNow();probePool.shutdownNow();verifyPool.shutdownNow();super.onDestroy()}
+    override fun onDestroy(){cancelled.set(true);synchronized(jobs){jobs.forEach{it.cancel(true)}};pool.shutdownNow();protocolPool.shutdownNow();probePool.shutdownNow();verifyPool.shutdownNow();super.onDestroy()}
 }
