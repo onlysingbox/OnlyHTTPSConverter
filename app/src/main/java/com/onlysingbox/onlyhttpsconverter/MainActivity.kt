@@ -31,10 +31,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.*
 
 class MainActivity : Activity() {
+    // Keep every parallel stage scaled together (28 input workers : 84 protocol probes : 56 target verifications).
     private val pool = Executors.newFixedThreadPool(28)
-    private val probePool = Executors.newFixedThreadPool(36)
-    // Separate bounded pool prevents nested parallel verification from starving protocol probes.
-    private val verifyPool = Executors.newFixedThreadPool(24)
+    private val probePool = Executors.newFixedThreadPool(84)
+    // Separate pool keeps nested destination checks from starving protocol probes.
+    private val verifyPool = Executors.newFixedThreadPool(56)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
@@ -311,29 +312,42 @@ class MainActivity : Activity() {
 
     private fun checkAll(p:Proxy, generation:Int):List<ResultProxy> {
         if (cancelled.get() || generation != scanGeneration) return emptyList()
-        val https = probePool.submit<Long?> { testTlsProxy(p,null) }
-        val httpSsl = probePool.submit<Long?> { testConnectSsl(p) }
-        val http = probePool.submit<Long?> { testPlain(p) }
+
+        // Run all three protocol checks together and collect whichever finish before one shared
+        // deadline. This avoids three sequential 10-second waits while preserving each protocol's
+        // existing international-connectivity acceptance rules.
+        val completion=ExecutorCompletionService<Pair<String,Long?>>(probePool)
+        val checks=listOf(
+            "HTTPS" to Callable { testTlsProxy(p,null) },
+            "HTTP+SSL" to Callable { testConnectSsl(p) },
+            "HTTP" to Callable { testPlain(p) }
+        )
+        val futures=mutableListOf<Future<Pair<String,Long?>>>()
+        checks.forEach { (type, task) ->
+            futures.add(completion.submit(Callable { type to task.call() }))
+        }
+
         val results=mutableListOf<ResultProxy>()
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12)
+        var received=0
         try {
-            val httpsPing = try { https.get(10, TimeUnit.SECONDS) }
-                catch (_:InterruptedException) { Thread.currentThread().interrupt(); return emptyList() }
-                catch (_:Exception) { https.cancel(true); null }
-            if (httpsPing != null) results.add(ResultProxy(p.host,p.port,"HTTPS",httpsPing))
-            if (cancelled.get() || generation != scanGeneration) return emptyList()
-            val httpSslPing = try { httpSsl.get(10, TimeUnit.SECONDS) }
-                catch (_:InterruptedException) { Thread.currentThread().interrupt(); return emptyList() }
-                catch (_:Exception) { httpSsl.cancel(true); null }
-            if (httpSslPing != null) results.add(ResultProxy(p.host,p.port,"HTTP+SSL",httpSslPing))
-            if (cancelled.get() || generation != scanGeneration) return emptyList()
-            val httpPing = try { http.get(10, TimeUnit.SECONDS) }
-                catch (_:InterruptedException) { Thread.currentThread().interrupt(); return emptyList() }
-                catch (_:Exception) { http.cancel(true); null }
-            if (httpPing != null) results.add(ResultProxy(p.host,p.port,"HTTP",httpPing))
+            while(received<futures.size && !cancelled.get() && generation==scanGeneration) {
+                val remaining=deadline-System.nanoTime()
+                if(remaining<=0L) break
+                val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
+                received++
+                val (type,ping)=try { completed.get() } catch (_:Exception) { "" to null }
+                if(ping!=null && type.isNotEmpty()) {
+                    results.add(ResultProxy(p.host,p.port,type,ping))
+                }
+            }
             return results
+        } catch (_:InterruptedException) {
+            Thread.currentThread().interrupt()
+            return emptyList()
         } finally {
-            if (cancelled.get() || generation != scanGeneration || Thread.currentThread().isInterrupted) {
-                https.cancel(true); httpSsl.cancel(true); http.cancel(true)
+            if(cancelled.get() || generation!=scanGeneration || received<futures.size || Thread.currentThread().isInterrupted) {
+                futures.forEach { if(!it.isDone) it.cancel(true) }
             }
         }
     }
@@ -506,8 +520,9 @@ class MainActivity : Activity() {
         val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
         val remaining=candidates.filter { domain -> !completedSniChecks.contains(candidateKeyPrefix+domain) }
 
-        // Test up to twelve domains at once. Stop as soon as two SNI values pass TLS.
-        for(batch in remaining.chunked(12)) {
+        // Scale SNI candidate checks with the other parallel stages; retain the same
+        // two-confirmed-SNI stopping rule and per-candidate TLS validation.
+        for(batch in remaining.chunked(28)) {
             if(cancelled.get() || generation!=scanGeneration || foundDomains.size>=2) break
             val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
             val futures=batch.map { domain ->
