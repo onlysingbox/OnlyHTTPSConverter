@@ -33,9 +33,9 @@ import javax.net.ssl.*
 class MainActivity : Activity() {
     // Bound nested network work to avoid exhausting Android threads and sockets on large lists.
     // Eight proxies x three protocol checks x two primary targets = at most 48 target probes.
-    private val pool = Executors.newFixedThreadPool(8)
-    private val probePool = Executors.newFixedThreadPool(24)
-    private val verifyPool = Executors.newFixedThreadPool(48)
+    private val pool = Executors.newFixedThreadPool(18)
+    private val probePool = Executors.newFixedThreadPool(54)
+    private val verifyPool = Executors.newFixedThreadPool(36)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
