@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.*
 
 class MainActivity : Activity() {
-    private val pool = Executors.newFixedThreadPool(12)
+    private val pool = Executors.newFixedThreadPool(28)
     private val probePool = Executors.newFixedThreadPool(36)
     // Separate bounded pool prevents nested parallel verification from starving protocol probes.
     private val verifyPool = Executors.newFixedThreadPool(24)
