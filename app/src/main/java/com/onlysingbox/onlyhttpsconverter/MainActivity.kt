@@ -65,7 +65,7 @@ class MainActivity : Activity() {
     private data class VerificationResult(val ping: Long?, val complete: Boolean)
     private data class TargetProbe(val success: Boolean, val complete: Boolean)
     data class ResultProxy(val host: String, val port: Int, val type: String, val ping: Long, val sni: String? = null, val speed: Double = 0.0)
-    data class SniResult(val host:String,val port:Int,val type:String,val sni:String,val newPort:Int?,val ping:Long,val speed:Double)
+    data class SniResult(val host:String,val port:Int,val type:String,val sni:String,val ping:Long,val speed:Double)
 
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); makeUi() }
 
@@ -167,14 +167,14 @@ class MainActivity : Activity() {
         sniTitle.addView(TextView(this).apply { text="نتایج SNI"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(99,54,151)); setPadding(d(3),0,d(3),d(6)) },LinearLayout.LayoutParams(0,-2,1f))
         sniCard.addView(sniTitle,lp())
         val sniHeader=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-        cell(sniHeader,"IP",1.6f,true);cell(sniHeader,"Port",0.75f,true);cell(sniHeader,"Type",0.9f,true);cell(sniHeader,"SNI",1.7f,true);cell(sniHeader,"Port New",0.9f,true);cell(sniHeader,"کپی SNI",0.7f,true)
+        cell(sniHeader,"IP",1.7f,true);cell(sniHeader,"Port",0.85f,true);cell(sniHeader,"Type",1.0f,true);cell(sniHeader,"SNI",2.0f,true);cell(sniHeader,"کپی SNI",0.8f,true)
         sniCard.addView(sniHeader,lp());sniCard.addView(View(this).apply{setBackgroundColor(Color.rgb(218,199,241))},LinearLayout.LayoutParams(-1,d(1)))
         val sniScroll=ScrollView(this).apply{isVerticalScrollBarEnabled=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
         enableIndependentScroll(sniScroll)
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
         sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
-        body.addView(TextView(this).apply { text="برای HTTPS مستقیماً SNI معتبر پیدا می‌شود. برای HTTP+SSL ابتدا چند پورت هم‌زمان بررسی می‌شود و پس از یافتن Port New، جست‌وجوی SNI روی همان پورت انجام می‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
+        body.addView(TextView(this).apply { text="جست‌وجوی SNI فقط برای پروکسی‌های HTTPS انجام می‌شود؛ برای HTTP و HTTP+SSL هیچ SNI یا پورت جدیدی جست‌وجو نمی‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
         outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
     }
@@ -558,36 +558,23 @@ class MainActivity : Activity() {
         targets: List<ResultProxy>,
         totalIps: Int,
         totalServices: Int,
-        generation: Int,
-        mode: String,
-        resultType: String = if(mode=="HTTPS") "HTTPS" else "HTTP+SSL",
-        displayPort: Int = base.port,
-        newPort: Int? = null
+        generation: Int
     ): Int {
-        // Keep only one SNI per IP. If multiple proxy services share an IP,
-        // the first eligible service (ordered by its verified proxy latency) owns it.
-        val otherIpResult=sniFound.values.firstOrNull {
-            it.host==base.host && it.sni.isNotBlank() &&
-                !(it.host==base.host && it.port==displayPort && it.type==resultType)
-        }
-        if(otherIpResult!=null) return 1
-
+        // Exactly one SNI per IP. Compare every candidate and keep the
+        // verified candidate with the lowest full-handshake response time.
+        if(sniFound.values.any { it.host==base.host && it.sni.isNotBlank() }) return 1
         val resultKey="$serviceKey|BEST"
         var best=sniFound[resultKey]?.takeIf { it.sni.isNotBlank() }
-        val candidateKeyPrefix=if(mode=="HTTPS") "$serviceKey|V2|HTTPS|" else "$serviceKey|V2|CONNECT|"
+        val candidateKeyPrefix="$serviceKey|V2|HTTPS|"
         val remaining=candidates.filter { domain -> !completedSniChecks.contains(candidateKeyPrefix+domain) }
 
-        // Test every candidate in bounded parallel batches, then retain the
-        // lowest-latency verified SNI instead of stopping at the first two hits.
         for(batch in remaining.chunked(12)) {
             if(cancelled.get() || generation!=scanGeneration) break
             val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
             val futures=batch.map { domain ->
                 completion.submit(Callable {
-                    val metric=try {
-                        if(mode=="HTTPS") testSni(Proxy(base.host,base.port),domain)
-                        else testHttpConnectSni(base,domain)
-                    } catch (_:Exception) { null }
+                    val metric=try { testSni(Proxy(base.host,base.port),domain) }
+                    catch (_:Exception) { null }
                     domain to metric
                 })
             }
@@ -603,16 +590,16 @@ class MainActivity : Activity() {
                     completedSniChecks.add(candidateKeyPrefix+domain)
                     if(metric!=null && (best==null || metric.first<best!!.ping)) {
                         val measuredSpeed=1000.0/metric.first.coerceAtLeast(1).toDouble()
-                        best=SniResult(base.host,displayPort,resultType,domain,newPort,metric.first,measuredSpeed)
-                        // Replace any older SNI row for this IP, preserving at most one.
-                        sniFound.entries.removeIf { it.value.host==base.host && it.value.sni.isNotBlank() }
-                        sniFound.entries.removeIf { it.value.host==base.host && it.value.sni.isBlank() && it.value.type==resultType }
-                        sniFound[resultKey]=best!!
+                        best=SniResult(base.host,base.port,"HTTPS",domain,metric.first,measuredSpeed)
                     }
                     try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
                 }
             }
             futures.forEach { if(!it.isDone) it.cancel(true) }
+        }
+        if(best!=null) {
+            sniFound.entries.removeIf { it.value.host==base.host }
+            sniFound[resultKey]=best!!
         }
         return if(best!=null) 1 else 0
     }
@@ -620,16 +607,14 @@ class MainActivity : Activity() {
     private fun beginSniSearch() {
         if(running || sniRunning)return
 
-        // Freeze the exact eligible result set at the moment the user presses SNI.
-        // SNI discovery is only for real HTTPS proxies. HTTP+SSL entries remain
-        // eligible solely for the Port New HTTPS-port check below.
+        // SNI discovery is exclusively for verified HTTPS proxies.
         val targets=found.values
-            .filter { it.type=="HTTPS" || it.type=="HTTP+SSL" }
+            .filter { it.type=="HTTPS" }
             .sortedBy { it.ping }
             .distinctBy { it.host+":"+it.port+":"+it.type }
 
         if(targets.isEmpty()) {
-            Toast.makeText(this,"ابتدا باید سرور HTTPS یا HTTP+SSL سالم پیدا شود",Toast.LENGTH_LONG).show()
+            Toast.makeText(this,"ابتدا باید سرور HTTPS سالم پیدا شود",Toast.LENGTH_LONG).show()
             return
         }
 
@@ -669,35 +654,10 @@ class MainActivity : Activity() {
                             serviceCompleted=true
                             continue
                         }
-                        if(base.type=="HTTPS") {
-                            val candidates=discoverSniCandidates(base.host)
-                            scanSniCandidatesParallel(
-                                base,candidates,serviceKey,targets,totalIps,totalServices,generation,"HTTPS"
-                            )
-                        } else {
-                            // HTTP+SSL: find a working HTTPS-proxy port first, then
-                            // immediately search SNI through that newly discovered port.
-                            val openPort=findQuickHttpsPort(base,generation)
-                            if(openPort!=null && !cancelled.get() && generation==scanGeneration) {
-                                sniFound["$serviceKey|PORT"] = SniResult(
-                                    base.host,base.port,"HTTP+SSL","",openPort,0L,0.0
-                                )
-                                val candidates=discoverSniCandidates(base.host)
-                                scanSniCandidatesParallel(
-                                    base.copy(port=openPort),
-                                    candidates,
-                                    serviceKey,
-                                    targets,
-                                    totalIps,
-                                    totalServices,
-                                    generation,
-                                    "HTTPS",
-                                    resultType="HTTP+SSL",
-                                    displayPort=base.port,
-                                    newPort=openPort
-                                )
-                            }
-                        }
+                        val candidates=discoverSniCandidates(base.host)
+                        scanSniCandidatesParallel(
+                            base,candidates,serviceKey,targets,totalIps,totalServices,generation
+                        )
                         serviceCompleted=!cancelled.get() && generation==scanGeneration
                     } catch (_:Exception) {
                         // A failure on one proxy must not kill the worker for all remaining proxies.
@@ -846,39 +806,6 @@ class MainActivity : Activity() {
         }
     }
 
-    // Test the four alternate ports concurrently and stop as soon as one
-    // completes the full TLS-proxy + CONNECT + inner-TLS validation.
-    // Short network deadlines and a bounded shared pool keep this scan responsive.
-    private fun findQuickHttpsPort(base:ResultProxy,generation:Int):Int? {
-        val ports=listOf(443,9443,8443,1443).filter { it!=base.port }
-        if(ports.isEmpty()) return null
-        val completion=ExecutorCompletionService<Int?>(probePool)
-        val futures=ports.map { port ->
-            completion.submit(Callable {
-                if(cancelled.get() || generation!=scanGeneration) null
-                else if(testSni(Proxy(base.host,port),"www.cloudflare.com",900,1600)!=null) port
-                else null
-            })
-        }
-        var received=0
-        try {
-            while(received<ports.size && !cancelled.get() && generation==scanGeneration) {
-                val completed=try { completion.poll(180,TimeUnit.MILLISECONDS) } catch (_:InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
-                } ?: continue
-                received++
-                val result=try { completed.get() } catch (_:Exception) { null }
-                if(result!=null) return result
-            }
-        } finally {
-            futures.forEach { if(!it.isDone) it.cancel(true) }
-        }
-        return null
-    }
-
-    
-
     private fun connectTo(s:Socket,destination:String):Boolean {
         s.getOutputStream().write(("CONNECT $destination HTTP/1.1\r\nHost: $destination\r\nProxy-Connection: Keep-Alive\r\n\r\n").toByteArray(StandardCharsets.US_ASCII))
         s.getOutputStream().flush()
@@ -978,9 +905,8 @@ class MainActivity : Activity() {
                     setPadding(d(2),d(2),d(2),d(2))
                     if(i%2==0)setBackgroundColor(Color.rgb(250,247,255))
                 }
-                cell(line,r.host,1.6f,false);cell(line,r.port.toString(),0.75f,false)
-                cell(line,r.type,0.9f,false);cell(line,r.sni,1.7f,false)
-                cell(line,r.newPort?.toString() ?: "-",0.9f,false)
+                cell(line,r.host,1.7f,false);cell(line,r.port.toString(),0.85f,false)
+                cell(line,r.type,1.0f,false);cell(line,r.sni,2.0f,false)
                 line.addView(TextView(this).apply{
                     text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD
                     setTextColor(Color.rgb(112,64,170))
