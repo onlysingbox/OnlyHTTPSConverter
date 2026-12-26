@@ -32,10 +32,10 @@ import javax.net.ssl.*
 
 class MainActivity : Activity() {
     // Bound nested network work to avoid exhausting Android threads and sockets on large lists.
-    // Eight proxies x three protocol checks x two primary targets = at most 48 target probes.
-    private val pool = Executors.newFixedThreadPool(18)
-    private val probePool = Executors.newFixedThreadPool(54)
-    private val verifyPool = Executors.newFixedThreadPool(36)
+    // Twelve proxies x three protocol checks; bounded nested pools keep target probes controlled.
+    private val pool = Executors.newFixedThreadPool(12)
+    private val probePool = Executors.newFixedThreadPool(36)
+    private val verifyPool = Executors.newFixedThreadPool(24)
     private val cancelled = AtomicBoolean(false)
     private val jobs = mutableListOf<Future<*>>()
     private val found = ConcurrentHashMap<String, ResultProxy>()
@@ -329,7 +329,7 @@ class MainActivity : Activity() {
         }
 
         val results=mutableListOf<ResultProxy>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(11)
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(14)
         var received=0
         try {
             while(received<futures.size && !cancelled.get() && generation==scanGeneration) {
