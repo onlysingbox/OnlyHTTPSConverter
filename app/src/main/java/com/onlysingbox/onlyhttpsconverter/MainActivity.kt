@@ -390,11 +390,16 @@ class MainActivity : Activity() {
 
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
 
+    // Each target must return a recognizable response body, not merely complete TCP/TLS.
     private val internationalTargets = listOf(
-        // Restore the original 1.6.4 international verification destinations.
-        InternationalTarget("www.gstatic.com","/generate_204",204),
-        InternationalTarget("cp.cloudflare.com","/generate_204",204),
-        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test")
+        InternationalTarget("www.cloudflare.com","/cdn-cgi/trace",200,"ip="),
+        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
+        InternationalTarget("www.google.com","/robots.txt",200,"User-agent:")
+    )
+    private val plainHttpTargets = listOf(
+        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
+        InternationalTarget("neverssl.com","/online",200,"NeverSSL"),
+        InternationalTarget("example.com","/",200,"Example Domain")
     )
 
     // Google and Cloudflare are the primary checks. Microsoft is only a fallback
@@ -402,61 +407,37 @@ class MainActivity : Activity() {
     // cannot reject a proxy that is reachable through both primary destinations.
     private fun verifyInternational(p:Proxy, mode:String):VerificationResult {
         if(cancelled.get()) return VerificationResult(null,false)
-        val primaryTargets=internationalTargets.take(2)
-        val fallbackTarget=internationalTargets[2]
+        val targets=if(mode=="HTTP") plainHttpTargets else internationalTargets
         val completion=ExecutorCompletionService<Pair<Long,TargetProbe>>(verifyPool)
         val futures=mutableListOf<Future<Pair<Long,TargetProbe>>>()
         val outcomes=mutableListOf<Pair<Long,TargetProbe>>()
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(18)
-        var received=0
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(14)
         try {
-            primaryTargets.forEach { target ->
+            targets.forEach { target ->
                 futures.add(completion.submit(Callable {
                     val started=System.nanoTime()
                     val probe=probeInternationalTarget(p,mode,target)
                     Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),probe)
                 }))
             }
-
-            // Both primary destinations must finish before deciding whether fallback is needed.
-            while(received<futures.size && !cancelled.get()) {
+            var received=0
+            while(received<targets.size && !cancelled.get()) {
                 val remaining=deadline-System.nanoTime()
                 if(remaining<=0L) break
                 val completed=completion.poll(remaining,TimeUnit.NANOSECONDS) ?: break
                 received++
-                try { outcomes.add(completed.get()) } catch(_:Exception) {
-                    outcomes.add(Pair(0L,TargetProbe(false,false)))
-                }
+                outcomes.add(try { completed.get() } catch(_:Exception) {
+                    Pair(0L,TargetProbe(false,!cancelled.get()))
+                })
             }
-
-            if(cancelled.get() || received<futures.size || outcomes.any { !it.second.complete }) {
+            if(cancelled.get()) return VerificationResult(null,false)
+            if(received<targets.size || outcomes.any { !it.second.complete }) {
                 return VerificationResult(null,false)
             }
-
-            val successful=outcomes.filter { it.second.success }.map { it.first }
-            if(successful.size>=2) {
-                return VerificationResult(successful.take(2).average().toLong().coerceAtLeast(1),true)
-            }
-            if(successful.isEmpty()) return VerificationResult(null,true)
-
-            // Exactly one primary destination succeeded: require the Microsoft fallback too.
-            val remaining=deadline-System.nanoTime()
-            if(remaining<=0L) return VerificationResult(null,false)
-            val fallbackCompletion=ExecutorCompletionService<Pair<Long,TargetProbe>>(verifyPool)
-            val fallback=fallbackCompletion.submit(Callable {
-                val started=System.nanoTime()
-                val probe=probeInternationalTarget(p,mode,fallbackTarget)
-                Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),probe)
-            })
-            futures.add(fallback)
-            val completed=fallbackCompletion.poll(remaining,TimeUnit.NANOSECONDS)
-                ?: return VerificationResult(null,false)
-            val result=try { completed.get() } catch(_:Exception) {
-                return VerificationResult(null,false)
-            }
-            if(!result.second.complete) return VerificationResult(null,false)
-            return if(result.second.success) {
-                VerificationResult(((successful.first()+result.first)/2).coerceAtLeast(1),true)
+            // Require real body data from at least two independent international destinations.
+            val successful=outcomes.filter { it.second.success }.map { it.first }.sorted()
+            return if(successful.size>=2) {
+                VerificationResult(successful.take(2).average().toLong().coerceAtLeast(1),true)
             } else VerificationResult(null,true)
         } catch(_:InterruptedException) {
             Thread.currentThread().interrupt()
@@ -473,12 +454,12 @@ class MainActivity : Activity() {
         return try {
             raw=Socket()
             raw.connect(InetSocketAddress(p.host,p.port),3000)
-            raw.soTimeout=5000
+            raw.soTimeout=3000
             var transport:Socket=raw
 
             if(mode=="HTTPS") {
                 outer=looseFactory().createSocket(raw,p.host,p.port,true) as SSLSocket
-                outer.soTimeout=5000
+                outer.soTimeout=3000
                 outer.startHandshake()
                 if(!connectTo(outer,target.host+":443")) return TargetProbe(false,true)
                 transport=outer
@@ -489,16 +470,16 @@ class MainActivity : Activity() {
             val valid=if(mode!="HTTP") {
                 inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
                     .createSocket(transport,target.host,443,true) as SSLSocket
-                inner.soTimeout=5000
+                inner.soTimeout=3000
                 inner.startHandshake()
-                val request="GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+                val request="GET "+target.path+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/2.0\\r\\nAccept: */*\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
                 inner.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 inner.getOutputStream().flush()
                 val responseHeader=header(inner)
                 validateInternationalResponse(responseHeader,inner,target)
             } else {
                 val url="http://"+target.host+target.path
-                val request="GET "+url+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/1.4.11\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+                val request="GET "+url+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/2.0\\r\\nAccept: */*\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
                 raw.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 raw.getOutputStream().flush()
                 val responseHeader=header(raw)
@@ -506,7 +487,8 @@ class MainActivity : Activity() {
             }
             TargetProbe(valid,!cancelled.get())
         } catch(_:java.net.SocketTimeoutException) {
-            TargetProbe(false,false)
+            // A timed-out destination is a failed probe, not an aborted whole scan.
+            TargetProbe(false,!cancelled.get())
         } catch(_:InterruptedException) {
             Thread.currentThread().interrupt()
             TargetProbe(false,false)
@@ -521,24 +503,22 @@ class MainActivity : Activity() {
 
     private fun validateInternationalResponse(responseHeader:String,socket:Socket,target:InternationalTarget):Boolean {
         val status=responseHeader.lineSequence().firstOrNull().orEmpty()
-        if(!Regex("""^HTTP/\d(?:\.\d)?\s+""" + target.expectedCode + """(?:\s|$)""").containsMatchIn(status)) return false
+        if(!Regex("""^HTTP/\\d(?:\\.\\d)?\\s+""" + target.expectedCode + """(?:\\s|$)""").containsMatchIn(status)) return false
         if(target.expectedBody==null) return true
         val body=ByteArrayOutputStream()
-        val buffer=ByteArray(128)
-        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(2)
-        while(body.size()<512 && System.nanoTime()<deadline && !cancelled.get()) {
-            val available=socket.getInputStream().available()
-            if(available<=0) {
-                if(body.size()>0) break
-                Thread.sleep(20)
-                continue
-            }
-            val n=socket.getInputStream().read(buffer,0,minOf(buffer.size,available,512-body.size()))
+        val buffer=ByteArray(256)
+        val marker=target.expectedBody
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3)
+        val stream=socket.getInputStream()
+        while(body.size()<4096 && System.nanoTime()<deadline && !cancelled.get()) {
+            val n=try { stream.read(buffer,0,minOf(buffer.size,4096-body.size())) }
+                catch(_:java.net.SocketTimeoutException) { break }
             if(n<0) break
+            if(n==0) continue
             body.write(buffer,0,n)
-            if(body.toString("UTF-8").contains(target.expectedBody)) return true
+            if(body.toString("UTF-8").contains(marker)) return true
         }
-        return body.toString("UTF-8").contains(target.expectedBody)
+        return body.toString("UTF-8").contains(marker)
     }
 
     // HTTPS proxy: TLS to the proxy, CONNECT to each destination, then verified TLS to that destination.
