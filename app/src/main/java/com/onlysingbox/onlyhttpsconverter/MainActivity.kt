@@ -467,19 +467,22 @@ class MainActivity : Activity() {
 
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
 
-    // Stage three validates four independent destinations. A target counts only
-    // when its expected HTTP response and recognizable body are received.
+    // NekoBox-style URL testing: every request travels through the candidate proxy,
+    // and RTT is measured until a valid HTTP response is received. The four checks
+    // cover four independent providers; Cloudflare's endpoint also verifies HTTP 204.
     private val internationalTargets = listOf(
-        InternationalTarget("www.cloudflare.com","/cdn-cgi/trace",200,"ip="),
+        InternationalTarget("cp.cloudflare.com","/generate_204",204,null),
         InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
-        InternationalTarget("www.google.com","/robots.txt",200,"User-agent:"),
-        InternationalTarget("github.com","/robots.txt",200,"User-agent:")
+        InternationalTarget("captive.apple.com","/hotspot-detect.html",200,"Success"),
+        InternationalTarget("detectportal.firefox.com","/success.txt",200,"success")
     )
+    // Plain HTTP proxies are tested with absolute-form HTTP requests, not CONNECT.
+    // Keep the same four providers so all three proxy types face equivalent checks.
     private val plainHttpTargets = listOf(
+        InternationalTarget("cp.cloudflare.com","/generate_204",204,null),
         InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
-        InternationalTarget("example.com","/",200,"Example Domain"),
-        InternationalTarget("detectportal.firefox.com","/success.txt",200,"success"),
-        InternationalTarget("captive.apple.com","/hotspot-detect.html",200,"Success")
+        InternationalTarget("captive.apple.com","/hotspot-detect.html",200,"Success"),
+        InternationalTarget("detectportal.firefox.com","/success.txt",200,"success")
     )
 
     // A proxy is accepted when at least three of four independent destinations
@@ -512,8 +515,9 @@ class MainActivity : Activity() {
             if(cancelled.get() || outcomes.any { !it.second.complete }) {
                 return VerificationResult(null,false)
             }
-            // Accept three valid destinations out of four. Once three recognizable
-            // responses arrive, a slow/unreachable fourth target cannot reject it.
+            // Accept three valid destinations out of four. The Cloudflare probe
+            // must return a real 204 response to count; the other providers must
+            // return their expected status and body. A slow fourth target cannot reject it.
             val successful=outcomes.filter { it.second.success }.map { it.first }.sorted()
             return if(successful.size>=3) {
                 VerificationResult(successful.average().toLong().coerceAtLeast(1),true)
