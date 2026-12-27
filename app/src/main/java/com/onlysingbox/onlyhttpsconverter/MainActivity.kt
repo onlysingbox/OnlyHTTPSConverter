@@ -82,24 +82,14 @@ class MainActivity : Activity() {
             setPadding(0,d(2),0,d(14))
         }, lp())
 
-        val inputCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(d(9),d(8),d(9),d(9)); background = bg(Color.rgb(226,240,255),Color.rgb(104,165,225)) }
-        inputCard.addView(TextView(this).apply { text="ورودی HTTP, HTTPS"; textSize=12f; typeface=Typeface.DEFAULT_BOLD; setTextColor(Color.rgb(30,83,139)); setPadding(d(3),0,d(3),d(6)) },lp())
+        // Keep the source text off the main screen; it is edited in a dedicated dialog.
         input = EditText(this).apply {
             hint = "هر خط یک پروکسی\nIP:PORT یا http://IP:PORT یا https://IP:PORT"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            gravity = Gravity.TOP or Gravity.START; minLines = 4; maxLines = 7; textSize = 13f
+            gravity = Gravity.TOP or Gravity.START; minLines = 4; maxLines = 7; textSize = 14f
             setPadding(d(12),d(10),d(12),d(10)); background = bg(Color.WHITE, Color.rgb(168,199,229))
         }
         var normalizingInput = false
-        input.setOnTouchListener { v, event ->
-            when (event.action) {
-                android.view.MotionEvent.ACTION_DOWN,
-                android.view.MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
-                android.view.MotionEvent.ACTION_UP,
-                android.view.MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
-            }
-            false
-        }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -117,8 +107,7 @@ class MainActivity : Activity() {
                 }
             }
         })
-        inputCard.addView(input,LinearLayout.LayoutParams(-1,d(132)))
-        body.addView(inputCard,lp().apply{bottomMargin=d(9)})
+        body.addView(btn("ورود پروکسی", Color.rgb(48,126,205)) { showInputDialog() },lp().apply { bottomMargin=d(9) })
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         start = btn("شروع تست", Color.rgb(37,99,235)) { begin() }
@@ -149,7 +138,7 @@ class MainActivity : Activity() {
         enableIndependentScroll(scroll)
         rows = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         scroll.addView(rows,LinearLayout.LayoutParams(-1,-2))
-        outputCard.addView(scroll,LinearLayout.LayoutParams(-1,d(132)))
+        outputCard.addView(scroll,LinearLayout.LayoutParams(-1,d(190)))
         body.addView(outputCard,lp())
         findSni = btn("پیدا کردن SNI", Color.rgb(126,72,190)) { beginSniSearch() }.apply { isEnabled=false }
         body.addView(findSni,lp().apply { topMargin=d(9); bottomMargin=d(4) })
@@ -172,7 +161,7 @@ class MainActivity : Activity() {
         val sniScroll=ScrollView(this).apply{isVerticalScrollBarEnabled=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
         enableIndependentScroll(sniScroll)
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
-        sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(132)))
+        sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(230)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
         body.addView(TextView(this).apply { text="جست‌وجوی SNI فقط برای پروکسی‌های HTTPS انجام می‌شود؛ برای HTTP و HTTP+SSL هیچ SNI یا پورت جدیدی جست‌وجو نمی‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
@@ -191,6 +180,40 @@ class MainActivity : Activity() {
         }
         page.requestApplyInsets()
         drawRows()
+    }
+
+    private fun showInputDialog() {
+        val editor = EditText(this).apply {
+            setText(input.text)
+            hint = "هر خط یک پروکسی: IP:PORT یا http(s)://IP:PORT"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 7
+            maxLines = 12
+            textSize = 14f
+            setPadding(d(12),d(10),d(12),d(10))
+            background = bg(Color.WHITE, Color.rgb(104,165,225))
+        }
+        val content = ScrollView(this).apply {
+            isFillViewport = true
+            addView(editor, LinearLayout.LayoutParams(-1, d(220)))
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("ورود پروکسی‌ها")
+            .setView(content)
+            .setNegativeButton("انصراف", null)
+            .setPositiveButton("ذخیره", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val normalized = normalizeInput(editor.text.toString())
+                input.setText(normalized)
+                input.setSelection(input.text.length)
+                dialog.dismiss()
+                Toast.makeText(this, if(normalized.isBlank()) "ورودی خالی است" else "ورودی پروکسی ذخیره شد", Toast.LENGTH_SHORT).show()
+            }
+        }
+        dialog.show()
     }
 
     private fun smallClear(label:String,color:Int,action:()->Unit)=TextView(this).apply{
@@ -721,26 +744,22 @@ class MainActivity : Activity() {
     }
 
     private fun discoverSniCandidates(host:String):List<String> {
-        // Iranian SNI candidates first. Avoid slow external reverse-IP lookups so every scan has a firm time limit.
-        val iranian=listOf(
-            "divar.ir","cafebazaar.ir","snapp.ir","balad.ir","neshan.org",
-            "digikala.com","aparat.com","rubika.ir","eitaa.com","gap.im",
-            "filimo.com","torob.com","zarinpal.com","sheypoor.com","varzesh3.com",
-            "zoomit.ir","irna.ir","isna.ir","tabnak.ir","khabaronline.ir",
-            "tamin.ir","shaparak.ir","enamad.ir","mci.ir","irancell.ir",
-            "tci.ir","bama.com","jobinja.ir","tebyan.net","my.gov.ir"
-        )
-        val international=listOf(
-            "www.google.com","www.cloudflare.com","www.microsoft.com","www.apple.com",
-            "www.amazon.com","www.bing.com","www.yahoo.com","www.wikipedia.org",
-            "www.youtube.com","www.facebook.com","www.instagram.com","www.telegram.org",
-            "www.github.com","www.reddit.com","www.mozilla.org","www.adobe.com",
-            "www.oracle.com","www.ibm.com","www.intel.com","www.nvidia.com",
-            "www.shopify.com","www.zoom.us","www.dropbox.com","www.speedtest.net",
-            "www.fast.com","www.twitch.tv","www.gstatic.com","www.googleusercontent.com",
-            "www.office.com","www.live.com","www.linkedin.com","www.salesforce.com"
-        )
-        return (iranian + international).distinct()
+        // Iran-focused SNI list only. No foreign fallback domains are tested.
+        // Candidates are retained only when the proxy completes the existing TLS validation.
+        return listOf(
+            "divar.ir","www.divar.ir","cafebazaar.ir","www.cafebazaar.ir",
+            "snapp.ir","www.snapp.ir","balad.ir","neshan.org","www.neshan.org",
+            "digikala.com","www.digikala.com","aparat.com","www.aparat.com",
+            "rubika.ir","www.rubika.ir","eitaa.com","www.eitaa.com","gap.im",
+            "filimo.com","www.filimo.com","torob.com","www.torob.com",
+            "zarinpal.com","www.zarinpal.com","sheypoor.com","www.sheypoor.com",
+            "varzesh3.com","www.varzesh3.com","zoomit.ir","www.zoomit.ir",
+            "irna.ir","www.irna.ir","isna.ir","www.isna.ir","tabnak.ir",
+            "khabaronline.ir","tamin.ir","shaparak.ir","enamad.ir",
+            "mci.ir","www.mci.ir","irancell.ir","www.irancell.ir",
+            "tci.ir","bama.com","www.bama.com","jobinja.ir","www.jobinja.ir",
+            "tebyan.net","my.gov.ir","www.my.gov.ir","digikala.net"
+        ).distinct()
     }
 
     // Test an SNI through a plain HTTP proxy using CONNECT, which is the
@@ -931,7 +950,7 @@ class MainActivity : Activity() {
                     text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD
                     setTextColor(Color.rgb(112,64,170))
                     setOnClickListener{copyText(r.sni)}
-                },LinearLayout.LayoutParams(0,d(34),0.7f))
+                },LinearLayout.LayoutParams(0,d(42),0.7f))
                 sniRows.addView(line,lp())
                 sniRows.addView(View(this).apply{setBackgroundColor(Color.rgb(228,216,241))},LinearLayout.LayoutParams(-1,d(1)))
             }
@@ -964,7 +983,7 @@ class MainActivity : Activity() {
     }
 
     private fun cell(parent:LinearLayout,value:String,weight:Float,head:Boolean){
-        parent.addView(TextView(this).apply{text=value;textSize=9.5f;gravity=Gravity.CENTER;setTextColor(if(head)Color.rgb(57,75,103) else Color.rgb(35,51,76));if(head)typeface=Typeface.DEFAULT_BOLD;maxLines=1;isSingleLine=true;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,d(34),weight))
+        parent.addView(TextView(this).apply{text=value;textSize=11f;gravity=Gravity.CENTER;setTextColor(if(head)Color.rgb(57,75,103) else Color.rgb(35,51,76));if(head)typeface=Typeface.DEFAULT_BOLD;maxLines=1;isSingleLine=true;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,d(42),weight))
     }
     private fun btn(label:String,color:Int,action:()->Unit)=Button(this).apply{text=label;textSize=10.5f;isAllCaps=false;setTextColor(Color.WHITE);backgroundTintList=android.content.res.ColorStateList.valueOf(color);setOnClickListener{action()}}
     private fun bg(fill:Int,stroke:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=d(12).toFloat();setStroke(d(1),stroke)}
