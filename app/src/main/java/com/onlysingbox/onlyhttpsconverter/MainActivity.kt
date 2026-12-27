@@ -340,7 +340,10 @@ class MainActivity : Activity() {
                         if(n%3==0 || n==list.size) {
                             runOnUiThread {
                                 if(running && generation==scanGeneration) {
-                                    drawRows()
+                                    // Update progress during the scan, but do not rebuild every
+                                    // output row repeatedly. Rebuilding the full list every few
+                                    // completed proxies causes quadratic UI work and can freeze
+                                    // or crash near the end of large scans.
                                     status.text=mainProgressText(parsed.first.size)
                                     if(n==list.size) finishScan(n,list.size,parsed.first.size)
                                 }
