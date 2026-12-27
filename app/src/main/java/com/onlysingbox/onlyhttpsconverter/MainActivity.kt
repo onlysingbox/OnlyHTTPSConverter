@@ -785,7 +785,7 @@ class MainActivity : Activity() {
                 .createSocket(outer,"www.cloudflare.com",443,true) as SSLSocket
             inner.soTimeout=readTimeoutMs
             inner.startHandshake()
-            val request="GET /cdn-cgi/trace HTTP/1.1\\r\\nHost: www.cloudflare.com\\r\\nUser-Agent: OnlyProxyChecker/2.0\\r\\nAccept: */*\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
+            val request="GET /cdn-cgi/trace HTTP/1.1\r\nHost: www.cloudflare.com\r\nUser-Agent: OnlyProxyChecker/2.0\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
             inner.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
             inner.getOutputStream().flush()
             val responseHeader=header(inner)
