@@ -472,14 +472,14 @@ class MainActivity : Activity() {
                     .createSocket(transport,target.host,443,true) as SSLSocket
                 inner.soTimeout=3000
                 inner.startHandshake()
-                val request="GET "+target.path+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/2.0\\r\\nAccept: */*\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
+                val request="GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/2.0\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
                 inner.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 inner.getOutputStream().flush()
                 val responseHeader=header(inner)
                 validateInternationalResponse(responseHeader,inner,target)
             } else {
                 val url="http://"+target.host+target.path
-                val request="GET "+url+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nUser-Agent: OnlyProxyChecker/2.0\\r\\nAccept: */*\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
+                val request="GET "+url+" HTTP/1.1\r\nHost: "+target.host+"\r\nUser-Agent: OnlyProxyChecker/2.0\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
                 raw.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
                 raw.getOutputStream().flush()
                 val responseHeader=header(raw)
@@ -503,7 +503,7 @@ class MainActivity : Activity() {
 
     private fun validateInternationalResponse(responseHeader:String,socket:Socket,target:InternationalTarget):Boolean {
         val status=responseHeader.lineSequence().firstOrNull().orEmpty()
-        if(!Regex("""^HTTP/\\d(?:\\.\\d)?\\s+""" + target.expectedCode + """(?:\\s|$)""").containsMatchIn(status)) return false
+        if(!Regex("""^HTTP/\d(?:\.\d)?\s+""" + target.expectedCode + """(?:\s|$)""").containsMatchIn(status)) return false
         if(target.expectedBody==null) return true
         val body=ByteArrayOutputStream()
         val buffer=ByteArray(256)
