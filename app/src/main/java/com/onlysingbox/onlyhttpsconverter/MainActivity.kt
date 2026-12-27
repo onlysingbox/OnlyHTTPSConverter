@@ -176,7 +176,21 @@ class MainActivity : Activity() {
         body.addView(sniCard,lp().apply{topMargin=d(8)})
         body.addView(TextView(this).apply { text="جست‌وجوی SNI فقط برای پروکسی‌های HTTPS انجام می‌شود؛ برای HTTP و HTTP+SSL هیچ SNI یا پورت جدیدی جست‌وجو نمی‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
-        outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page); drawRows()
+        outer.addView(body); page.addView(outer,LinearLayout.LayoutParams(-1,0,1f)); setContentView(page)
+        // Android 15 enforces edge-to-edge for targetSdk 35. Keep the bottom of
+        // the scrollable page above the system navigation/back gesture area.
+        page.setOnApplyWindowInsetsListener { view, insets ->
+            val navBottom = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            view.setPadding(d(14), d(14), d(14), navBottom + d(14))
+            insets
+        }
+        page.requestApplyInsets()
+        drawRows()
     }
 
     private fun smallClear(label:String,color:Int,action:()->Unit)=TextView(this).apply{
@@ -571,15 +585,15 @@ class MainActivity : Activity() {
                     if(metric!=null && (best==null || metric.first<best!!.ping)) {
                         val measuredSpeed=1000.0/metric.first.coerceAtLeast(1).toDouble()
                         best=SniResult(base.host,base.port,"HTTPS",domain,metric.first,measuredSpeed)
+                        // Publish the current best immediately so the SNI row is visible
+                        // and copyable while the remaining candidates are still running.
+                        sniFound.entries.removeIf { it.value.host==base.host }
+                        sniFound[resultKey]=best!!
                     }
                     try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
                 }
             }
             futures.forEach { if(!it.isDone) it.cancel(true) }
-        }
-        if(best!=null) {
-            sniFound.entries.removeIf { it.value.host==base.host }
-            sniFound[resultKey]=best!!
         }
         return if(best!=null) 1 else 0
     }
