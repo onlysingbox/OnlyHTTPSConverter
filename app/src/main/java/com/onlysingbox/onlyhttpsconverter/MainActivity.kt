@@ -709,7 +709,17 @@ class MainActivity : Activity() {
             "tamin.ir","shaparak.ir","enamad.ir","mci.ir","irancell.ir",
             "tci.ir","bama.com","jobinja.ir","tebyan.net","my.gov.ir"
         )
-        return (iranian + listOf("www.google.com","www.cloudflare.com","www.microsoft.com")).distinct()
+        val international=listOf(
+            "www.google.com","www.cloudflare.com","www.microsoft.com","www.apple.com",
+            "www.amazon.com","www.bing.com","www.yahoo.com","www.wikipedia.org",
+            "www.youtube.com","www.facebook.com","www.instagram.com","www.telegram.org",
+            "www.github.com","www.reddit.com","www.mozilla.org","www.adobe.com",
+            "www.oracle.com","www.ibm.com","www.intel.com","www.nvidia.com",
+            "www.shopify.com","www.zoom.us","www.dropbox.com","www.speedtest.net",
+            "www.fast.com","www.twitch.tv","www.gstatic.com","www.googleusercontent.com",
+            "www.office.com","www.live.com","www.linkedin.com","www.salesforce.com"
+        )
+        return (iranian + international).distinct()
     }
 
     // Test an SNI through a plain HTTP proxy using CONNECT, which is the
@@ -753,8 +763,8 @@ class MainActivity : Activity() {
     private fun testSni(
         p:Proxy,
         domain:String,
-        connectTimeoutMs:Int=1200,
-        readTimeoutMs:Int=2200
+        connectTimeoutMs:Int=1500,
+        readTimeoutMs:Int=3000
     ):Pair<Long,Double>? {
         var raw:Socket?=null
         var outer:SSLSocket?=null
@@ -770,12 +780,17 @@ class MainActivity : Activity() {
             params.serverNames=listOf(SNIHostName(domain))
             outer.sslParameters=params
             outer.startHandshake()
-            if(!connectTo(outer,"speed.cloudflare.com:443")) return null
+            if(!connectTo(outer,"www.cloudflare.com:443")) return null
             inner=(SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(outer,"speed.cloudflare.com",443,true) as SSLSocket
+                .createSocket(outer,"www.cloudflare.com",443,true) as SSLSocket
             inner.soTimeout=readTimeoutMs
             inner.startHandshake()
-            // Verify the proxy tunnel and TLS path, not a particular HTTP status/body.
+            val request="GET /cdn-cgi/trace HTTP/1.1\\r\\nHost: www.cloudflare.com\\r\\nUser-Agent: OnlyProxyChecker/2.0\\r\\nAccept: */*\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
+            inner.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
+            inner.getOutputStream().flush()
+            val responseHeader=header(inner)
+            val target=InternationalTarget("www.cloudflare.com","/cdn-cgi/trace",200,"ip=")
+            if(!validateInternationalResponse(responseHeader,inner,target)) return null
             Pair(((System.nanoTime()-started)/1_000_000).coerceAtLeast(1),1.0)
         } catch(_:Exception) { null }
         finally {
