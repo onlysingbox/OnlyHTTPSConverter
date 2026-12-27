@@ -467,25 +467,23 @@ class MainActivity : Activity() {
 
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
 
-    // Stage three validates five independent destinations. A target counts only
+    // Stage three validates four independent destinations. A target counts only
     // when its expected HTTP response and recognizable body are received.
     private val internationalTargets = listOf(
         InternationalTarget("www.cloudflare.com","/cdn-cgi/trace",200,"ip="),
         InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
         InternationalTarget("www.google.com","/robots.txt",200,"User-agent:"),
-        InternationalTarget("www.wikipedia.org","/robots.txt",200,"User-agent:"),
         InternationalTarget("github.com","/robots.txt",200,"User-agent:")
     )
     private val plainHttpTargets = listOf(
         InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
-        InternationalTarget("neverssl.com","/online",200,"NeverSSL"),
         InternationalTarget("example.com","/",200,"Example Domain"),
         InternationalTarget("detectportal.firefox.com","/success.txt",200,"success"),
         InternationalTarget("captive.apple.com","/hotspot-detect.html",200,"Success")
     )
 
-    // A proxy is accepted only when all five independent destinations return
-    // their expected response through the selected proxy protocol.
+    // A proxy is accepted when at least three of four independent destinations
+    // return their expected response through the selected proxy protocol.
     private fun verifyInternational(p:Proxy, mode:String):VerificationResult {
         if(cancelled.get()) return VerificationResult(null,false)
         val targets=if(mode=="HTTP") plainHttpTargets else internationalTargets
@@ -514,11 +512,10 @@ class MainActivity : Activity() {
             if(cancelled.get() || outcomes.any { !it.second.complete }) {
                 return VerificationResult(null,false)
             }
-            // Accept four valid destinations out of five. If four have already
-            // returned valid bodies, a single slow/unreachable fifth target is not
-            // allowed to reject an otherwise verified proxy.
+            // Accept three valid destinations out of four. Once three recognizable
+            // responses arrive, a slow/unreachable fourth target cannot reject it.
             val successful=outcomes.filter { it.second.success }.map { it.first }.sorted()
-            return if(successful.size>=4) {
+            return if(successful.size>=3) {
                 VerificationResult(successful.average().toLong().coerceAtLeast(1),true)
             } else if(received==targets.size) {
                 VerificationResult(null,true)
