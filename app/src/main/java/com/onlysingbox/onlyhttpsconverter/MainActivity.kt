@@ -391,11 +391,10 @@ class MainActivity : Activity() {
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
 
     private val internationalTargets = listOf(
-        // These endpoints return real response bodies. A CONNECT/TLS handshake or
-        // an empty 204 response is not enough to classify a proxy as working.
-        InternationalTarget("www.cloudflare.com","/cdn-cgi/trace",200,"ip="),
-        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
-        InternationalTarget("www.google.com","/robots.txt",200,"User-agent:")
+        // Restore the original 1.6.4 international verification destinations.
+        InternationalTarget("www.gstatic.com","/generate_204",204),
+        InternationalTarget("cp.cloudflare.com","/generate_204",204),
+        InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test")
     )
 
     // Google and Cloudflare are the primary checks. Microsoft is only a fallback
