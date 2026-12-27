@@ -577,14 +577,27 @@ class MainActivity : Activity() {
         totalServices: Int,
         generation: Int
     ): Int {
-        // Exactly one SNI per IP. Compare every candidate and keep the
-        // verified candidate with the lowest full-handshake response time.
+        // Keep one verified SNI per HTTPS proxy IP. Test all remaining Iranian
+        // candidates in parallel, then give only failed candidates one longer retry.
         if(sniFound.values.any { it.host==base.host && it.sni.isNotBlank() }) return 1
         val resultKey="$serviceKey|BEST"
         var best=sniFound[resultKey]?.takeIf { it.sni.isNotBlank() }
         val candidateKeyPrefix="$serviceKey|V3|HTTPS|"
         val remaining=candidates.filter { domain -> !completedSniChecks.contains(candidateKeyPrefix+domain) }
+        val failedCandidates=mutableListOf<String>()
 
+        fun acceptResult(domain:String,metric:Pair<Long,Double>?) {
+            if(metric!=null && (best==null || metric.first<best!!.ping)) {
+                val measuredSpeed=1000.0/metric.first.coerceAtLeast(1).toDouble()
+                best=SniResult(base.host,base.port,"HTTPS",domain,metric.first,measuredSpeed)
+                sniFound.entries.removeIf { it.value.host==base.host }
+                sniFound[resultKey]=best!!
+            } else if(metric==null) {
+                failedCandidates.add(domain)
+            }
+        }
+
+        // First pass: broad parallel sweep without changing the existing candidate list.
         for(batch in remaining.chunked(12)) {
             if(cancelled.get() || generation!=scanGeneration) break
             val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
@@ -605,18 +618,48 @@ class MainActivity : Activity() {
                 val (domain,metric)=try { completed.get() } catch (_:Exception) { "" to null }
                 if(domain.isNotEmpty()) {
                     completedSniChecks.add(candidateKeyPrefix+domain)
-                    if(metric!=null && (best==null || metric.first<best!!.ping)) {
-                        val measuredSpeed=1000.0/metric.first.coerceAtLeast(1).toDouble()
-                        best=SniResult(base.host,base.port,"HTTPS",domain,metric.first,measuredSpeed)
-                        // Publish the current best immediately so the SNI row is visible
-                        // and copyable while the remaining candidates are still running.
-                        sniFound.entries.removeIf { it.value.host==base.host }
-                        sniFound[resultKey]=best!!
-                    }
+                    acceptResult(domain,metric)
                     try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
                 }
             }
             futures.forEach { if(!it.isDone) it.cancel(true) }
+        }
+
+        // Second pass: retry only candidates that failed, with longer socket timeouts.
+        // This recovers occasional slow handshakes without rechecking successful names.
+        if(!cancelled.get() && generation==scanGeneration && best==null) {
+            for(batch in failedCandidates.distinct().chunked(6)) {
+                if(cancelled.get() || generation!=scanGeneration) break
+                val completion=ExecutorCompletionService<Pair<String,Pair<Long,Double>?>>(probePool)
+                val futures=batch.map { domain ->
+                    completion.submit(Callable {
+                        val metric=try {
+                            testSni(Proxy(base.host,base.port),domain,2500,5000)
+                        } catch (_:Exception) { null }
+                        domain to metric
+                    })
+                }
+                var received=0
+                while(received<futures.size && !cancelled.get() && generation==scanGeneration) {
+                    val completed=try { completion.poll(250,TimeUnit.MILLISECONDS) } catch (_:InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    } ?: continue
+                    received++
+                    val (domain,metric)=try { completed.get() } catch (_:Exception) { "" to null }
+                    if(domain.isNotEmpty()) {
+                        if(metric!=null) {
+                            val measuredSpeed=1000.0/metric.first.coerceAtLeast(1).toDouble()
+                            best=SniResult(base.host,base.port,"HTTPS",domain,metric.first,measuredSpeed)
+                            sniFound.entries.removeIf { it.value.host==base.host }
+                            sniFound[resultKey]=best!!
+                        }
+                        try { updateSniProgressV2(generation,base,targets,totalIps,totalServices) } catch (_:Exception) { }
+                    }
+                }
+                futures.forEach { if(!it.isDone) it.cancel(true) }
+                if(best!=null) break
+            }
         }
         return if(best!=null) 1 else 0
     }
