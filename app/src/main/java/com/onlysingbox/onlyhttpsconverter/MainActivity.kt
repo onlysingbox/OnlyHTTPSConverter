@@ -28,6 +28,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.*
 
 class MainActivity : Activity() {
@@ -310,6 +311,8 @@ class MainActivity : Activity() {
         running=true; start.isEnabled=false; stop.isEnabled=true; findSni.isEnabled=false
         val done=AtomicInteger(0)
         val nextIndex=AtomicInteger(0)
+        val renderedFoundCount=AtomicInteger(found.size)
+        val lastRowsRefresh=AtomicLong(0L)
         status.text=mainProgressText(parsed.first.size)
 
         // Keep only 12 worker tasks regardless of input size. Each worker pulls the
@@ -340,11 +343,19 @@ class MainActivity : Activity() {
                         if(n%3==0 || n==list.size) {
                             runOnUiThread {
                                 if(running && generation==scanGeneration) {
-                                    // Update progress during the scan, but do not rebuild every
-                                    // output row repeatedly. Rebuilding the full list every few
-                                    // completed proxies causes quadratic UI work and can freeze
-                                    // or crash near the end of large scans.
                                     status.text=mainProgressText(parsed.first.size)
+                                    val now=System.currentTimeMillis()
+                                    val currentFound=found.size
+                                    val last=lastRowsRefresh.get()
+                                    // Refresh visible results at most about once per second,
+                                    // and always show the final batch. This keeps live output
+                                    // without rebuilding the whole list for every proxy.
+                                    if(currentFound>renderedFoundCount.get() &&
+                                        (n==list.size || now-last>=1000L)) {
+                                        drawRows()
+                                        renderedFoundCount.set(found.size)
+                                        lastRowsRefresh.set(now)
+                                    }
                                     if(n==list.size) finishScan(n,list.size,parsed.first.size)
                                 }
                             }
@@ -456,20 +467,25 @@ class MainActivity : Activity() {
 
     private data class InternationalTarget(val host:String,val path:String,val expectedCode:Int,val expectedBody:String?=null)
 
-    // Each target must return a recognizable response body, not merely complete TCP/TLS.
+    // Stage three validates five independent destinations. A target counts only
+    // when its expected HTTP response and recognizable body are received.
     private val internationalTargets = listOf(
         InternationalTarget("www.cloudflare.com","/cdn-cgi/trace",200,"ip="),
         InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
-        InternationalTarget("www.google.com","/robots.txt",200,"User-agent:")
+        InternationalTarget("www.google.com","/robots.txt",200,"User-agent:"),
+        InternationalTarget("www.wikipedia.org","/robots.txt",200,"User-agent:"),
+        InternationalTarget("github.com","/robots.txt",200,"User-agent:")
     )
     private val plainHttpTargets = listOf(
         InternationalTarget("www.msftconnecttest.com","/connecttest.txt",200,"Microsoft Connect Test"),
         InternationalTarget("neverssl.com","/online",200,"NeverSSL"),
-        InternationalTarget("example.com","/",200,"Example Domain")
+        InternationalTarget("example.com","/",200,"Example Domain"),
+        InternationalTarget("detectportal.firefox.com","/success.txt",200,"success"),
+        InternationalTarget("captive.apple.com","/hotspot-detect.html",200,"Success")
     )
 
-    // A proxy is accepted only when at least two independent destinations return
-    // their expected response body through the selected proxy protocol.
+    // A proxy is accepted only when all five independent destinations return
+    // their expected response through the selected proxy protocol.
     private fun verifyInternational(p:Proxy, mode:String):VerificationResult {
         if(cancelled.get()) return VerificationResult(null,false)
         val targets=if(mode=="HTTP") plainHttpTargets else internationalTargets
@@ -499,10 +515,10 @@ class MainActivity : Activity() {
             if(received<targets.size || outcomes.any { !it.second.complete }) {
                 return VerificationResult(null,false)
             }
-            // Require real body data from at least two independent international destinations.
+            // Strict stage-three rule: all five destinations must return valid responses.
             val successful=outcomes.filter { it.second.success }.map { it.first }.sorted()
-            return if(successful.size>=2) {
-                VerificationResult(successful.take(2).average().toLong().coerceAtLeast(1),true)
+            return if(successful.size==targets.size) {
+                VerificationResult(successful.average().toLong().coerceAtLeast(1),true)
             } else VerificationResult(null,true)
         } catch(_:InterruptedException) {
             Thread.currentThread().interrupt()
