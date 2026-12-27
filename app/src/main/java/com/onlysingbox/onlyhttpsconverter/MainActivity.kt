@@ -191,11 +191,33 @@ class MainActivity : Activity() {
             minLines = 7
             maxLines = 12
             textSize = 14f
+            setTextColor(Color.rgb(65, 45, 0))
+            setHintTextColor(Color.rgb(130, 95, 15))
             setPadding(d(12),d(10),d(12),d(10))
-            background = bg(Color.WHITE, Color.rgb(104,165,225))
+            background = bg(Color.rgb(255, 224, 75), Color.rgb(245, 158, 11))
         }
+        // Convert pasted space/comma/semicolon-separated proxy lists into one proxy per line
+        // immediately, so the editor always shows the same format that will be saved.
+        var normalizingDialogInput = false
+        editor.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (normalizingDialogInput || s == null) return
+                val raw = s.toString()
+                val normalized = normalizeInput(raw)
+                if (normalized != raw) {
+                    normalizingDialogInput = true
+                    editor.setText(normalized)
+                    editor.setSelection(editor.text.length)
+                    normalizingDialogInput = false
+                }
+            }
+        })
         val content = ScrollView(this).apply {
             isFillViewport = true
+            setBackgroundColor(Color.rgb(255, 213, 45))
+            setPadding(d(5), d(5), d(5), d(5))
             addView(editor, LinearLayout.LayoutParams(-1, d(220)))
         }
         val dialog = android.app.AlertDialog.Builder(this)
@@ -214,6 +236,8 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.decorView?.setBackgroundColor(Color.rgb(255, 213, 45))
     }
 
     private fun smallClear(label:String,color:Int,action:()->Unit)=TextView(this).apply{
