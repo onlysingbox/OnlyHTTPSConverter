@@ -138,7 +138,7 @@ class MainActivity : Activity() {
         enableIndependentScroll(scroll)
         rows = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         scroll.addView(rows,LinearLayout.LayoutParams(-1,-2))
-        outputCard.addView(scroll,LinearLayout.LayoutParams(-1,d(190)))
+        outputCard.addView(scroll,LinearLayout.LayoutParams(-1,d(210)))
         body.addView(outputCard,lp())
         findSni = btn("پیدا کردن SNI", Color.rgb(126,72,190)) { beginSniSearch() }.apply { isEnabled=false }
         body.addView(findSni,lp().apply { topMargin=d(9); bottomMargin=d(4) })
@@ -161,7 +161,7 @@ class MainActivity : Activity() {
         val sniScroll=ScrollView(this).apply{isVerticalScrollBarEnabled=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
         enableIndependentScroll(sniScroll)
         sniRows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sniScroll.addView(sniRows,LinearLayout.LayoutParams(-1,-2))
-        sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(230)))
+        sniCard.addView(sniScroll,LinearLayout.LayoutParams(-1,d(210)))
         body.addView(sniCard,lp().apply{topMargin=d(8)})
         body.addView(TextView(this).apply { text="جست‌وجوی SNI فقط برای پروکسی‌های HTTPS انجام می‌شود؛ برای HTTP و HTTP+SSL هیچ SNI یا پورت جدیدی جست‌وجو نمی‌شود."; textSize=10.5f; setTextColor(Color.rgb(91,107,126)); setPadding(d(3),d(5),d(3),d(5)) },lp())
 
