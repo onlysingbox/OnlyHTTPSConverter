@@ -511,15 +511,20 @@ class MainActivity : Activity() {
                     Pair(0L,TargetProbe(false,!cancelled.get()))
                 })
             }
-            if(cancelled.get()) return VerificationResult(null,false)
-            if(received<targets.size || outcomes.any { !it.second.complete }) {
+            if(cancelled.get() || outcomes.any { !it.second.complete }) {
                 return VerificationResult(null,false)
             }
-            // Strict stage-three rule: all five destinations must return valid responses.
+            // Accept four valid destinations out of five. If four have already
+            // returned valid bodies, a single slow/unreachable fifth target is not
+            // allowed to reject an otherwise verified proxy.
             val successful=outcomes.filter { it.second.success }.map { it.first }.sorted()
-            return if(successful.size==targets.size) {
+            return if(successful.size>=4) {
                 VerificationResult(successful.average().toLong().coerceAtLeast(1),true)
-            } else VerificationResult(null,true)
+            } else if(received==targets.size) {
+                VerificationResult(null,true)
+            } else {
+                VerificationResult(null,false)
+            }
         } catch(_:InterruptedException) {
             Thread.currentThread().interrupt()
             return VerificationResult(null,false)
