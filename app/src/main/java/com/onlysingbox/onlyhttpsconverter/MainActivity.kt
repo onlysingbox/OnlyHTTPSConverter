@@ -404,9 +404,8 @@ class MainActivity : Activity() {
         InternationalTarget("example.com","/",200,"Example Domain")
     )
 
-    // Google and Cloudflare are the primary checks. Microsoft is only a fallback
-    // when exactly one primary destination succeeds, so a Microsoft-only block
-    // cannot reject a proxy that is reachable through both primary destinations.
+    // A proxy is accepted only when at least two independent destinations return
+    // their expected response body through the selected proxy protocol.
     private fun verifyInternational(p:Proxy, mode:String):VerificationResult {
         if(cancelled.get()) return VerificationResult(null,false)
         val targets=if(mode=="HTTP") plainHttpTargets else internationalTargets
