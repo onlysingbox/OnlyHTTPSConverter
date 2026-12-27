@@ -950,7 +950,7 @@ class MainActivity : Activity() {
                     text="کپی";textSize=10f;gravity=Gravity.CENTER;typeface=Typeface.DEFAULT_BOLD
                     setTextColor(Color.rgb(112,64,170))
                     setOnClickListener{copyText(r.sni)}
-                },LinearLayout.LayoutParams(0,d(42),0.7f))
+                },LinearLayout.LayoutParams(0,d(34),0.7f))
                 sniRows.addView(line,lp())
                 sniRows.addView(View(this).apply{setBackgroundColor(Color.rgb(228,216,241))},LinearLayout.LayoutParams(-1,d(1)))
             }
@@ -983,7 +983,7 @@ class MainActivity : Activity() {
     }
 
     private fun cell(parent:LinearLayout,value:String,weight:Float,head:Boolean){
-        parent.addView(TextView(this).apply{text=value;textSize=11f;gravity=Gravity.CENTER;setTextColor(if(head)Color.rgb(57,75,103) else Color.rgb(35,51,76));if(head)typeface=Typeface.DEFAULT_BOLD;maxLines=1;isSingleLine=true;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,d(42),weight))
+        parent.addView(TextView(this).apply{text=value;textSize=9.5f;gravity=Gravity.CENTER;setTextColor(if(head)Color.rgb(57,75,103) else Color.rgb(35,51,76));if(head)typeface=Typeface.DEFAULT_BOLD;maxLines=1;isSingleLine=true;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,d(34),weight))
     }
     private fun btn(label:String,color:Int,action:()->Unit)=Button(this).apply{text=label;textSize=10.5f;isAllCaps=false;setTextColor(Color.WHITE);backgroundTintList=android.content.res.ColorStateList.valueOf(color);setOnClickListener{action()}}
     private fun bg(fill:Int,stroke:Int)=GradientDrawable().apply{setColor(fill);cornerRadius=d(12).toFloat();setStroke(d(1),stroke)}
